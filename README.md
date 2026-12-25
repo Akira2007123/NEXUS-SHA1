@@ -70,7 +70,8 @@ Close Claude Code before installing. If a file changes while the installer runs,
 
 Every file that changes is first copied to `~/.claude/nexus-backups/<timestamp>/`. The
 copies can contain anything your settings contain, including keys, so delete old ones
-when you no longer need them.
+when you no longer need them. The PowerShell installer gives each copy the same Windows
+access rules as the original, and a restore brings those rules back.
 
 The installers warn if hooks are turned off, and about broad allow rules, including the
 `git diff`, `git log` and `rg` rules from NEXUS 1.0.0. They do not remove them. Use
@@ -93,6 +94,11 @@ This checks the whole backup first and refuses one that is incomplete or modifie
 puts back the saved files, removes the ones that install added, and backs up the current
 files, so a restore can be undone too. The check finds damage, not deliberate tampering, so
 only restore backups made on your own computer.
+
+The PowerShell installer exits with 0 if the change was completed, 130 if you cancelled it
+and nothing stayed changed, and 1 if it failed. If Ctrl+C comes after the last change, the
+change counts as completed. In about the first half second, while PowerShell itself starts,
+Ctrl+C can be ignored or can stop it with 0, so also check the last message.
 
 ## Install project template
 
