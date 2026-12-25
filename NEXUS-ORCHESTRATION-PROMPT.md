@@ -23,8 +23,9 @@ architecture and the NEXUS operating protocol.
 - Routine tasks: at most two concurrent subagents.
 - Do not delegate trivial tasks unnecessarily.
 - No overlapping file ownership.
-- No dependency installation, destructive operation, production change, deployment,
-  or remote Git operation without explicit approval.
+- No file deletion, dependency installation, external script, database migration,
+  credential access, destructive operation, production change, deployment, remote Git
+  operation, or repository visibility change without explicit approval.
 - Do not read secrets or environment files.
 - Do not expand scope silently.
 

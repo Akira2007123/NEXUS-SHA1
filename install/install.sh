@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Installs NEXUS into ~/.claude, keeping existing settings and instructions.
+# Stops if an agent or skill file would be replaced, unless --overwrite is given.
 set -euo pipefail
+OVERWRITE=false
+case "${1:-}" in
+  "") ;;
+  --overwrite) OVERWRITE=true ;;
+  *) echo "Usage: bash install/install.sh [--overwrite]" >&2; exit 2 ;;
+esac
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="$ROOT/global"
 TARGET="$HOME/.claude"
@@ -49,6 +56,20 @@ fi
 } > "$WORK/CLAUDE.md"
 
 (cd "$SOURCE" && find agents skills -type f) > "$WORK/files"
+
+: > "$WORK/conflicts"
+while IFS= read -r file; do
+  if [[ -e "$TARGET/$file" ]] && ! cmp -s "$SOURCE/$file" "$TARGET/$file"; then
+    printf '  %s\n' "$TARGET/$file" >> "$WORK/conflicts"
+  fi
+done < "$WORK/files"
+if [[ -s "$WORK/conflicts" && "$OVERWRITE" != true ]]; then
+  echo "These files already exist and differ from the NEXUS versions:" >&2
+  cat "$WORK/conflicts" >&2
+  echo "Nothing was changed. To back them up and replace them, run:" >&2
+  echo "  bash install/install.sh --overwrite" >&2
+  exit 1
+fi
 
 # 2. Back up every file that is about to change.
 mkdir -p "$BACKUP"

@@ -99,12 +99,14 @@ a change:
 
 Require explicit user approval before the actions below. A subagent that needs one
 stops and reports it to the main session:
-- deleting or overwriting important user data;
+- deleting files or directories, or overwriting user data;
 - changing production or shared databases;
 - deploying or publishing;
-- pushing, force-pushing, or changing remote repositories;
-- changing authentication, secrets, access controls, or security policy;
-- installing dependencies or running migrations with material side effects;
+- pushing, force-pushing, changing Git remotes, or changing repository visibility;
+- accessing or changing credentials, secrets, authentication, access controls, or
+  security policy;
+- installing dependencies or running external scripts;
+- running database migrations;
 - running commands whose effects are unclear or irreversible.
 
 ## Engineering standards (shared)

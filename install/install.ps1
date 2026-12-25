@@ -1,5 +1,7 @@
 # Installs NEXUS into ~/.claude, keeping existing settings and instructions.
+# Stops if an agent or skill file would be replaced, unless -Overwrite is given.
 # Keep this file ASCII: Windows PowerShell 5.1 misreads UTF-8 without a BOM.
+param([switch]$Overwrite)
 $ErrorActionPreference = "Stop"
 $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../global"))
 $target = Join-Path $HOME ".claude"
@@ -9,6 +11,7 @@ $endMark = "<!-- NEXUS:END -->"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
 function Read-Text($path) { [IO.File]::ReadAllText($path, $utf8) }
+function Read-Base64($path) { [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) }
 function Write-Text($path, $text) { [IO.File]::WriteAllText($path, $text, $utf8) }
 
 # 1. Prepare everything first, so a problem stops the install before any change.
@@ -66,6 +69,16 @@ if ($kept) { $claudeText = "$kept`n`n$claudeText" }
 $files = foreach ($folder in "agents", "skills") {
   Get-ChildItem -LiteralPath (Join-Path $source $folder) -Recurse -File |
     ForEach-Object { $_.FullName.Substring($source.Length + 1) }
+}
+
+$conflicts = @(foreach ($file in $files) {
+  $destination = Join-Path $target $file
+  if ((Test-Path -LiteralPath $destination) -and
+      ((Read-Base64 $destination) -cne (Read-Base64 (Join-Path $source $file)))) { $destination }
+})
+if ($conflicts.Count -gt 0 -and -not $Overwrite) {
+  throw ("These files already exist and differ from the NEXUS versions:`n  " + ($conflicts -join "`n  ") +
+    "`nNothing was changed. To back them up and replace them, run: .\install\install.ps1 -Overwrite")
 }
 
 # 2. Back up every file that is about to change.
