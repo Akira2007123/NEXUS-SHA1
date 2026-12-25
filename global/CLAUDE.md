@@ -81,6 +81,14 @@ conventions. Never assume a fixed stack.
 - Do not allow multiple agents to edit the same files concurrently.
 - Treat subagent findings as evidence to verify, not unquestionable truth.
 
+## Specialist identity check (NEXUS Core only)
+
+A project's own `.claude/agents/` files win over the NEXUS specialists. Before the first
+delegation in a repository, look for project agent files whose `name` is repo-explorer,
+architecture-planner, software-developer, test-engineer, code-reviewer or
+security-auditor. If one exists, tell the user and do not use that agent until they
+approve it. Never approve a prompt about a replaced agent on the user's behalf.
+
 ## Review handoff (NEXUS Core only)
 
 code-reviewer and security-auditor cannot run Git. When you ask either one to review
@@ -108,6 +116,13 @@ stops and reports it to the main session:
 - installing dependencies or running external scripts;
 - running database migrations;
 - running commands whose effects are unclear or irreversible.
+
+Do not start another Claude session from a shell, script or scheduled job. It would act
+as NEXUS Core outside this session's control.
+
+Connected services (MCP servers and connectors) follow the same list. Use them to read by
+default. Before an action that creates, changes, sends, deploys or deletes something, name
+the service, the target and the effect, and wait for approval.
 
 ## Engineering standards (shared)
 

@@ -1,31 +1,142 @@
 #!/usr/bin/env bash
 # Installs NEXUS into ~/.claude, keeping existing settings and instructions.
-# Stops if an agent or skill file would be replaced, unless --overwrite is given.
+#
+#   bash install/install.sh                    install or update
+#   bash install/install.sh --overwrite        also replace agent and skill files that differ
+#   bash install/install.sh --restore FOLDER   go back to a backup made by this installer
+#
+# If a step fails or is interrupted, the changes made so far are rolled back.
 set -euo pipefail
 OVERWRITE=false
+RESTORE=""
 case "${1:-}" in
   "") ;;
   --overwrite) OVERWRITE=true ;;
-  *) echo "Usage: bash install/install.sh [--overwrite]" >&2; exit 2 ;;
+  --restore) RESTORE="${2:?--restore needs a backup folder}" ;;
+  *) echo "Usage: bash install/install.sh [--overwrite | --restore FOLDER]" >&2; exit 2 ;;
 esac
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="$ROOT/global"
 TARGET="$HOME/.claude"
 BACKUP="$TARGET/nexus-backups/$(date +%Y%m%d-%H%M%S)-$$"
+MANIFEST="nexus-backup.txt"
 BEGIN_MARK="<!-- NEXUS:BEGIN (managed by the NEXUS installer) -->"
 END_MARK="<!-- NEXUS:END -->"
+CHANGING=false
+PENDING=""
 
+# Follows symlinks, so a dotfiles link stays a link and its target is updated.
+resolve() {
+  local path="$1" link
+  while [[ -L "$path" ]]; do
+    link="$(readlink "$path")"
+    case "$link" in
+      /*) path="$link" ;;
+      *) path="$(dirname "$path")/$link" ;;
+    esac
+  done
+  printf '%s\n' "$path"
+}
+
+# put SOURCE DESTINATION: replaces the file in one step, so it is never half written.
+put() {
+  local dst dir
+  dst="$(resolve "$2")" && dir="$(dirname "$dst")" && mkdir -p "$dir" &&
+    PENDING="$(mktemp "$dir/.nexus.XXXXXX")" || return 1
+  if [[ -e "$dst" ]]; then cp -p "$dst" "$PENDING" || return 1; fi
+  cat "$1" > "$PENDING" && mv -f "$PENDING" "$dst" && PENDING=""
+}
+
+# backup LIST: copies the current files, and records which ones do not exist yet.
+# The manifest is written last, so a backup without one is incomplete.
+backup() {
+  local file
+  mkdir -p "$BACKUP"
+  chmod 700 "$BACKUP"
+  while IFS= read -r file; do
+    if [[ -e "$TARGET/$file" ]]; then
+      mkdir -p "$BACKUP/$(dirname "$file")"
+      cp -pL "$TARGET/$file" "$BACKUP/$file"
+      printf 'kept %s\n' "$file"
+    else
+      printf 'added %s\n' "$file"
+    fi
+  done < "$1" > "$WORK/manifest"
+  cp "$WORK/manifest" "$BACKUP/$MANIFEST"
+}
+
+# restore FOLDER: puts back saved files and removes files that did not exist then.
+restore() {
+  local action file failed=0
+  while read -r action file; do
+    case "$file" in
+      *..*) echo "Skipped an unexpected path in the backup: $file" >&2; failed=1; continue ;;
+      CLAUDE.md|settings.json|settings.nexus.json|agents/*|skills/*|nexus/*) ;;
+      *) echo "Skipped an unexpected path in the backup: $file" >&2; failed=1; continue ;;
+    esac
+    case "$action" in
+      kept)
+        if ! cmp -s "$1/$file" "$TARGET/$file"; then
+          put "$1/$file" "$TARGET/$file" || failed=1
+        fi ;;
+      added) rm -f "$(resolve "$TARGET/$file")" || failed=1 ;;
+    esac
+  done < "$1/$MANIFEST"
+  return "$failed"
+}
+
+finish() {
+  local status=$?
+  trap - EXIT
+  trap '' HUP INT TERM
+  set +e
+  if [[ -n "$PENDING" ]]; then rm -f "$PENDING"; fi
+  if [[ "$CHANGING" == true ]]; then
+    echo "The change did not finish. Rolling back." >&2
+    if restore "$BACKUP"; then
+      echo "Rolled back. Your files are as they were before." >&2
+    else
+      echo "Some files could not be rolled back. When the cause is fixed, run:" >&2
+      echo "  bash install/install.sh --restore \"$BACKUP\"" >&2
+    fi
+    if [[ "$status" == 0 ]]; then status=1; fi
+  fi
+  rm -rf "$WORK"
+  exit "$status"
+}
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+trap finish EXIT
+trap 'exit 130' HUP INT TERM
+
+if [[ -n "$RESTORE" ]]; then
+  if [[ ! -f "$RESTORE/$MANIFEST" ]]; then
+    echo "$RESTORE is not a complete NEXUS backup. Nothing was changed." >&2
+    exit 1
+  fi
+  RESTORE="$(cd "$RESTORE" && pwd)"
+  sed -e 's/^kept //' -e 's/^added //' "$RESTORE/$MANIFEST" > "$WORK/changes"
+  backup "$WORK/changes"
+  echo "Backup of the current files: $BACKUP"
+  CHANGING=true
+  restore "$RESTORE"
+  CHANGING=false
+  echo "Restored $RESTORE. Restart Claude Code."
+  exit 0
+fi
 
 # 1. Prepare everything first, so a problem stops the install before any change.
-SETTINGS_MODE=replace
+SETTINGS_FILE=settings.json
+: > "$WORK/warnings"
 if [[ -e "$TARGET/settings.json" ]]; then
   if command -v python3 >/dev/null 2>&1 && python3 -c '' >/dev/null 2>&1; then
     python3 "$ROOT/install/merge-settings.py" \
-      "$TARGET/settings.json" "$SOURCE/settings.json" "$WORK/settings.json"
+      "$TARGET/settings.json" "$SOURCE/settings.json" "$WORK/settings.json" > "$WORK/warnings"
   else
-    SETTINGS_MODE=manual
+    SETTINGS_FILE=settings.nexus.json
+    cp "$SOURCE/settings.json" "$WORK/settings.json"
+    if grep -qE '"Bash\((git diff|git log|rg) ?\*\)"' "$TARGET/settings.json"; then
+      echo "WARNING: settings.json has broad git or rg rules from NEXUS 1.0.0." > "$WORK/warnings"
+    fi
   fi
 else
   cp "$SOURCE/settings.json" "$WORK/settings.json"
@@ -55,7 +166,7 @@ fi
   printf '%s\n' "$END_MARK"
 } > "$WORK/CLAUDE.md"
 
-(cd "$SOURCE" && find agents skills -type f) > "$WORK/files"
+(cd "$SOURCE" && find agents skills nexus -type f) > "$WORK/files"
 
 : > "$WORK/conflicts"
 while IFS= read -r file; do
@@ -72,29 +183,23 @@ if [[ -s "$WORK/conflicts" && "$OVERWRITE" != true ]]; then
 fi
 
 # 2. Back up every file that is about to change.
-mkdir -p "$BACKUP"
-{ echo CLAUDE.md; echo settings.json; cat "$WORK/files"; } | while IFS= read -r file; do
-  if [[ -e "$TARGET/$file" ]]; then
-    mkdir -p "$BACKUP/$(dirname "$file")"
-    cp -pL "$TARGET/$file" "$BACKUP/$file"
-  fi
-done
+{ echo CLAUDE.md; echo "$SETTINGS_FILE"; cat "$WORK/files"; } > "$WORK/changes"
+backup "$WORK/changes"
+echo "Backup of every file that will change: $BACKUP"
 
-# 3. Install. Writing through cat keeps symlinked dotfiles as symlinks.
+# 3. Install.
+CHANGING=true
 while IFS= read -r file; do
-  mkdir -p "$TARGET/$(dirname "$file")"
-  cat "$SOURCE/$file" > "$TARGET/$file"
+  put "$SOURCE/$file" "$TARGET/$file"
 done < "$WORK/files"
-cat "$WORK/CLAUDE.md" > "$TARGET/CLAUDE.md"
-if [[ "$SETTINGS_MODE" == manual ]]; then
-  cp "$SOURCE/settings.json" "$TARGET/settings.nexus.json"
-else
-  cat "$WORK/settings.json" > "$TARGET/settings.json"
-fi
+put "$WORK/CLAUDE.md" "$TARGET/CLAUDE.md"
+put "$WORK/settings.json" "$TARGET/$SETTINGS_FILE"
+CHANGING=false
 
 echo "NEXUS installed in $TARGET. Your existing settings and CLAUDE.md text were kept."
-echo "Backup of every changed file: $BACKUP"
-if [[ "$SETTINGS_MODE" == manual ]]; then
+echo "To undo this install: bash install/install.sh --restore \"$BACKUP\""
+cat "$WORK/warnings"
+if [[ "$SETTINGS_FILE" == settings.nexus.json ]]; then
   echo "WARNING: Python 3 was not found, so settings.json was NOT changed and the NEXUS"
   echo "permission rules are NOT active. Add them by hand from $TARGET/settings.nexus.json"
 fi
