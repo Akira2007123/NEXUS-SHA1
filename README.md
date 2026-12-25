@@ -64,7 +64,8 @@ to add by hand.
   this to update an earlier NEXUS install. Other files are never touched.
 
 An existing `CLAUDE.md` or `settings.json` must be UTF-8 text. If it uses another
-encoding, or `settings.json` has comments, the installer stops without changing anything.
+encoding, or `settings.json` has comments or repeats a name in the same object, the
+installer stops without changing anything.
 Close Claude Code before installing. If a file changes while the installer runs, it stops.
 
 Every file that changes is first copied to `~/.claude/nexus-backups/<timestamp>/`. The
@@ -77,10 +78,8 @@ The installers warn if hooks are turned off, and about broad allow rules, includ
 
 ### Undo or recover
 
-If an install fails, it rolls back what it changed. Ctrl+C also rolls back in the shell
-installer. The PowerShell installer ignores Ctrl+C during the moment when files change. If
-the computer or terminal stopped before a rollback could finish, or to undo a finished
-install, run:
+If an install fails or you press Ctrl+C, it rolls back what it changed. If the computer or
+terminal stopped before a rollback could finish, or to undo a finished install, run:
 
 ```bash
 bash install/install.sh --restore ~/.claude/nexus-backups/<timestamp>
