@@ -2,6 +2,7 @@
 name: repo-explorer
 description: Read-only discovery of repository structure, languages, entry points, dependencies, and relevant files. Use for unfamiliar repos or broad investigations.
 model: haiku
+omitClaudeMd: true
 tools:
   - Read
   - Grep

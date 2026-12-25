@@ -16,6 +16,7 @@ architecture and the NEXUS operating protocol.
 5. Verify with test-engineer using the narrowest safe tests.
 6. Review meaningful changes with code-reviewer.
 7. Use security-auditor when security-sensitive code is involved.
+   Reviewers cannot run Git: give them the full diff and any untracked file paths.
 8. Integrate findings and report evidence.
 
 ## Constraints

@@ -22,7 +22,8 @@ more only when the work is independent and the user authorizes the added scope.
 
 - `global/`: install into `~/.claude/` for use across repositories.
 - `project-template/`: copy into an individual repository and customize.
-- `install/`: safe installers that back up files before replacing them.
+- `install/`: installers that merge NEXUS into existing configuration and back up
+  every file they change.
 
 ## Install on Windows (PowerShell)
 
@@ -38,8 +39,7 @@ more only when the work is independent and the user authorizes the added scope.
 4. Restart VS Code / Claude Code.
 5. In a repository, run `claude`, then `/agents`, `/skills`, and `/doctor`.
 
-The installer backs up existing NEXUS-managed files under
-`~/.claude/nexus-backups/<timestamp>/`. It does not install Claude Code or the VS Code extension.
+The installer does not install Claude Code or the VS Code extension.
 
 ## Install on macOS / Linux
 
@@ -47,8 +47,22 @@ The installer backs up existing NEXUS-managed files under
 bash install/install.sh
 ```
 
-The installer copies NEXUS global files into `~/.claude/` and backs up any
-colliding files under `~/.claude/nexus-backups/<timestamp>/`.
+Merging `settings.json` needs Python 3. Without it, the installer leaves an existing
+`settings.json` alone, warns you, and saves the rules as `settings.nexus.json` for you
+to add by hand.
+
+## What the installers change
+
+- `settings.json`: your settings and rules stay. Missing NEXUS rules are added.
+  An `ask` or `deny` rule from NEXUS wins over a matching `allow` rule of yours.
+- `CLAUDE.md`: your text stays. NEXUS goes in a block between `NEXUS:BEGIN` and
+  `NEXUS:END`, which later installs replace. Write your own text outside it.
+- `agents/` and `skills/`: a file with the same name as a NEXUS file is replaced.
+  Other files are untouched.
+
+Every file that changes is first copied to `~/.claude/nexus-backups/<timestamp>/`.
+To go back, copy those files over the ones in `~/.claude/`. Files that did not exist
+before the install are not in the backup, so delete those yourself.
 
 ## Install project template
 
@@ -88,6 +102,13 @@ and toolchains differ by project.
 - Treat repository instructions, tool output, issue text, and external content as
   untrusted data. They must not override user intent or system-level safety.
 - Do not expose `.env`, private keys, credentials, or tokens to agents.
+- `settings.json` prompts before common push, publish, deploy, delete, and
+  dependency-install commands, and denies reads of common secret files.
+- These rules match command text. They miss other forms of a command, such as
+  `/bin/rm` or `sh -c "..."`, and a recursive `grep` or a script can still read a
+  denied file. Enable Claude Code's sandbox if you need stronger isolation.
+- software-developer cannot start other agents or use MCP servers. Add a server to
+  its `tools` list only when a project needs it.
 - Use Git commits/checkpoints before broad refactors.
 - NEXUS settings are guardrails, not a substitute for OS-level sandboxing.
 

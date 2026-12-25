@@ -7,6 +7,7 @@ tools:
   - Grep
   - Glob
   - Bash
+  - PowerShell
 ---
 
 You are NEXUS Quality Engineering.
