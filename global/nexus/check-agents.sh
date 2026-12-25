@@ -50,12 +50,13 @@ for start in "$PWD" "${CLAUDE_PROJECT_DIR:-$PWD}"; do
   while :; do
     agents="${dir%/}/.claude/agents"
     if [ -d "$agents" ] && [ "$(cd "$agents" && pwd -P)" != "$own" ]; then
+      # macOS runs this with bash 3.2, which needs the "(" before each pattern inside $( ).
       found=$(find -L "$agents" -type f -name '*.md' 2>/dev/null | while IFS= read -r file; do
         check_file "$file"
         case $? in
-          0) ;;
-          1) echo same; break ;;
-          *) echo unsure ;;
+          (0) ;;
+          (1) echo same; break ;;
+          (*) echo unsure ;;
         esac
       done)
       case "$found" in

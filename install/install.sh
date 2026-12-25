@@ -39,6 +39,13 @@ stop() {
   exit 1
 }
 
+# Shows a message while files are being changed. When a message cannot be written, bash 3.2
+# on macOS puts it in front of the next output, such as a path that the rollback reads from
+# $( ). In a subshell it is lost instead.
+say() {
+  (echo "$1" >&2)
+}
+
 # Follows symlinks, so a dotfiles link stays a link and its target is updated.
 resolve() {
   local path="$1" link count=0
@@ -67,11 +74,18 @@ hash_of() {
   printf '%s\n' "${out%% *}"
 }
 
+# Ctrl+C must not stop mktemp after it made a file but before it reported the name, or the
+# file would stay behind. Always called in $( ), so only that subshell ignores the signals.
+make_temp() {
+  trap '' HUP INT TERM
+  mktemp "$@"
+}
+
 # put SOURCE DESTINATION: replaces the file in one step, so it is never half written.
 put() {
   local dst dir
   dst="$(resolve "$2")" && dir="$(dirname "$dst")" && mkdir -p "$dir" &&
-    PENDING="$(mktemp "$dir/.nexus.XXXXXX")" || return 1
+    PENDING="$(make_temp "$dir/.nexus.XXXXXX")" || return 1
   if { [[ ! -e "$dst" ]] || cp -p "$dst" "$PENDING"; } &&
     cat "$1" > "$PENDING" && mv -f "$PENDING" "$dst"; then
     PENDING=""
@@ -139,7 +153,7 @@ commit() {
   CHANGING=true
   while read -r action file; do
     if ! same_as_backup "$file"; then
-      echo "$TARGET/$file was changed by another program. Close Claude Code and try again." >&2
+      say "$TARGET/$file was changed by another program. Close Claude Code and try again."
       exit 1
     fi
     printf '%s\n' "$file" >> "$WORK/changed"
@@ -162,36 +176,42 @@ rollback() {
       remove "$TARGET/$file" || failed=1
     fi
     if ! same_as_backup "$file"; then
-      echo "Not rolled back: $TARGET/$file" >&2
+      say "Not rolled back: $TARGET/$file"
       failed=1
     fi
   done < "$WORK/changed"
   return "$failed"
 }
 
+# finish [STATUS]: cleans up and exits. Ctrl+C can arrive after this started but before it
+# ignores signals. The signal handler then calls it again, and that call does all the work.
 finish() {
-  local status=$?
-  trap '' HUP INT TERM
+  local status=${1:-$?}
+  # Ctrl+C also ends a program that shows the output, such as tee. PIPE is ignored too, so
+  # a message that can no longer be shown does not stop the rollback.
+  trap '' HUP INT TERM PIPE
   trap - EXIT
   set +e
   if [[ -n "$PENDING" ]]; then rm -f "$PENDING"; fi
+  rm -f "$BACKUP/$MANIFEST.partial"
   if [[ "$CHANGING" == true ]]; then
-    echo "The change did not finish. Rolling back." >&2
+    say "The change did not finish. Rolling back."
     if rollback; then
-      echo "Rolled back. Your files are as they were before." >&2
+      say "Rolled back. Your files are as they were before."
     else
-      echo "Some files could not be rolled back. When the cause is fixed, run:" >&2
-      echo "  bash install/install.sh --restore \"$BACKUP\"" >&2
+      say "Some files could not be rolled back. When the cause is fixed, run:"
+      say "  bash install/install.sh --restore \"$BACKUP\""
     fi
     if [[ "$status" == 0 ]]; then status=1; fi
   fi
-  rm -rf "$WORK"
+  if [[ -n "$WORK" ]]; then rm -rf "$WORK"; fi
   exit "$status"
 }
-WORK="$(mktemp -d)"
+WORK=""
 trap finish EXIT
 # A second Ctrl+C must not interrupt the rollback.
-trap "trap '' HUP INT TERM; exit 130" HUP INT TERM
+trap "trap '' HUP INT TERM; finish 130" HUP INT TERM
+WORK="$(make_temp -d)"
 mkdir "$WORK/new"
 : > "$WORK/plan"
 command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||

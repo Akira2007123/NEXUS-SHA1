@@ -24,6 +24,8 @@ more only when the work is independent and the user authorizes the added scope.
 - `project-template/`: copy into an individual repository and customize.
 - `install/`: installers that merge NEXUS into existing configuration and back up
   every file they change.
+- `tests/`: regression tests for the shell installer and the specialist check. They use
+  temporary folders only and are not installed.
 
 ## Install on Windows (PowerShell)
 
