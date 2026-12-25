@@ -6,11 +6,17 @@
 #
 # Everything is prepared and backed up before the first change. If a step fails or you
 # press Ctrl+C, the changes made so far are rolled back.
+# Windows only. On macOS and Linux, use install/install.sh.
 # Exit codes: 0 completed, 130 cancelled with Ctrl+C and nothing changed, 1 failed.
 # Keep this file ASCII: Windows PowerShell 5.1 misreads UTF-8 without a BOM.
 [CmdletBinding(PositionalBinding = $false)]
 param([switch]$Overwrite, [string]$Restore)
 $ErrorActionPreference = "Stop"
+# On macOS and Linux, PowerShell cannot copy a file's extra access rules, group and owner.
+# Files that were private could then be read by other accounts.
+if ($PSVersionTable.PSEdition -eq "Core" -and -not $IsWindows) {
+  throw "This installer is only for Windows. Nothing was changed. On macOS and Linux, run: bash install/install.sh"
+}
 $restoring = $PSBoundParameters.ContainsKey("Restore")
 if ($restoring -and ($Overwrite -or -not $Restore)) {
   throw "Usage: .\install\install.ps1 [-Overwrite | -Restore FOLDER]"

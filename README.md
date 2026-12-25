@@ -24,7 +24,7 @@ more only when the work is independent and the user authorizes the added scope.
 - `project-template/`: copy into an individual repository and customize.
 - `install/`: installers that merge NEXUS into existing configuration and back up
   every file they change.
-- `tests/`: regression tests for the shell installer and the specialist check. They use
+- `tests/`: regression tests for the installers and the specialist check. They use
   temporary folders only and are not installed.
 
 ## Install on Windows (PowerShell)
@@ -48,6 +48,9 @@ The installer does not install Claude Code or the VS Code extension.
 ```bash
 bash install/install.sh
 ```
+
+`install.ps1` is only for Windows and stops here, because PowerShell cannot keep the group,
+owner and extra access rules of your files on macOS and Linux.
 
 Merging `settings.json` needs Python 3. Without it, the installer leaves an existing
 `settings.json` alone, warns you, and saves the rules as `settings.nexus.json` for you
