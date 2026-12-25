@@ -22,6 +22,8 @@ case "$#:${1:-}" in
   *) usage ;;
 esac
 
+# With CDPATH, cd can go to another folder, and prints where it went.
+unset CDPATH
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="$ROOT/global"
 TARGET="$HOME/.claude"
@@ -81,12 +83,35 @@ make_temp() {
   mktemp "$@"
 }
 
+# A folder can have access rules (ACLs) that every new file in it gets. Takes them off a new
+# file or folder. macOS does this with chmod -N, Linux with setfacl -b.
+drop_rules() {
+  chmod -N "$1" 2>/dev/null || setfacl -b "$1" 2>/dev/null || true
+}
+
+# ls shows a + after the permissions of a file with access rules.
+has_rules() {
+  [[ "$(LC_ALL=C ls -ld "$1")" == ??????????+* ]]
+}
+
+# copy_access FILE NEW_FILE: gives NEW_FILE the owner, permissions and access rules of FILE.
+# cp -p can leave a rule of the folder on it, and then another account could read or change
+# your settings. So this stops if drop_rules could not take the rules off.
+copy_access() {
+  if has_rules "$2" && ! has_rules "$1"; then
+    say "$1 would get the access rules of its folder. Install the program setfacl (package acl), then run this again."
+    return 1
+  fi
+  cp -p "$1" "$2"
+}
+
 # put SOURCE DESTINATION: replaces the file in one step, so it is never half written.
 put() {
   local dst dir
   dst="$(resolve "$2")" && dir="$(dirname "$dst")" && mkdir -p "$dir" &&
     PENDING="$(make_temp "$dir/.nexus.XXXXXX")" || return 1
-  if { [[ ! -e "$dst" ]] || cp -p "$dst" "$PENDING"; } &&
+  drop_rules "$PENDING"
+  if { [[ ! -e "$dst" ]] || copy_access "$dst" "$PENDING"; } &&
     cat "$1" > "$PENDING" && mv -f "$PENDING" "$dst"; then
     PENDING=""
   else
@@ -114,6 +139,7 @@ plan_write() {
 backup() {
   local action file dst hash
   mkdir -p "$BACKUP"
+  drop_rules "$BACKUP"
   chmod 700 "$BACKUP"
   {
     printf '%s\n' "$MANIFEST_HEADER"

@@ -2,12 +2,14 @@
 # Regression test for who can read and change your files on macOS and Linux after an
 # install, a restore and a rollback. install.sh must keep permissions, extra access rules,
 # group, owner and symlinks. install.ps1 cannot keep them there, so it must refuse to run.
+# install.sh must also use only its own NEXUS folder, whatever CDPATH is.
 # Works in a temporary folder and never touches your own ~/.claude.
 #
 #   bash tests/test-install-access.sh [BASH]
 #
 # BASH runs install.sh. The default is bash, which is version 3.2 on macOS. Parts that need
-# setfacl (Linux), a second group, PowerShell 7 (pwsh) or root are skipped without it.
+# access rules (setfacl on Linux), a second group, PowerShell 7 (pwsh) or root are skipped
+# without it.
 # shellcheck disable=SC2012 # ls works the same on macOS, and the test chose all names
 set -u
 SHELL_USED="${1:-bash}"
@@ -46,9 +48,10 @@ report() {
   fi
 }
 
-# The access of one file in one line: permissions, owner, group and, on Linux, every rule.
+# The access of one file in one line: permissions, owner, group and every access rule.
 access() {
   ls -lnLd "$1" | awk '{ printf "%s owner %s group %s ", substr($1, 1, 10), $3, $4 }'
+  if [ "$(uname)" = Darwin ]; then ls -lnLde "$1" | sed 1d | tr '\n' ' '; fi
   if command -v getfacl >/dev/null 2>&1; then getfacl -nLcp "$1" | tr '\n' ' '; fi
 }
 
@@ -62,6 +65,15 @@ state() {
         echo "$file $(cksum < "$T/home/$file") $(access "$T/home/$file")"
       fi
     done
+}
+
+# shared FOLDER: from now on, every new file in it can be read and changed by another account.
+shared() {
+  if [ "$(uname)" = Darwin ]; then
+    chmod +a "user:nobody allow read,write,file_inherit,directory_inherit" "$1"
+  else
+    setfacl -d -m u:65534:rwx "$1"
+  fi
 }
 
 # new_home CASE: a home folder whose existing files have the access that CASE names.
@@ -84,8 +96,19 @@ new_home() {
       group) chgrp "$GROUP" "$file" && chmod 640 "$file" ;;
       rule) setfacl -m "u:65534:r,g::-" "$file" ;;
       owner) chown 65534:65534 "$file" ;;
+      shared) chmod 660 "$file" ;;
+      shared-linked)
+        mkdir -p "$T/home/dotfiles"
+        mv "$file" "$T/home/dotfiles/"
+        ln -s "$T/home/dotfiles/${file##*/}" "$file"
+        chmod 660 "$file" ;;
     esac || return 1
   done
+  # The files are older than the rule of their folder, so the rule does not count for them.
+  case "$1" in
+    shared) shared "$T/home/.claude" && shared "$T/home/.claude/agents" ;;
+    shared-linked) shared "$T/home/dotfiles" ;;
+  esac || return 1
   state > "$T/before"
 }
 
@@ -167,6 +190,71 @@ check() {
   report $? "$name: a failed install brings back content and access"
 }
 
+# In a folder that opens new files to another account, a deleted settings.json must come back
+# without that rule.
+check_deleted() {
+  local settings="$T/home/.claude/settings.json" now
+  new_home shared
+  install_sh --overwrite && rm "$settings" && install_sh --restore "$(backup_folder)" &&
+    grep -q DUMMY "$settings" && now="$(access "$settings")" &&
+    case "$now" in *nobody* | *65534:*) echo "        settings.json has: $now"; false ;; esac
+  report $? "a deleted settings.json in such a folder: install.sh --restore opens it to nobody else"
+}
+
+# Without setfacl, install.sh cannot take the rule of the folder off a new file. It must then
+# stop and leave everything as it was.
+check_no_setfacl() {
+  local name="without the program setfacl, files in such a folder"
+  if ! command -v setfacl >/dev/null 2>&1; then return; fi
+  mkdir "$T/no-setfacl"
+  printf '#!/bin/sh\nexit 127\n' > "$T/no-setfacl/setfacl"
+  chmod +x "$T/no-setfacl/setfacl"
+  new_home shared
+  if PATH="$T/no-setfacl:$PATH" install_sh --overwrite; then
+    echo "        the installer did not stop"
+    false
+  else
+    grep -q 'Rolled back' "$T/out" && grep -q setfacl "$T/out" && unchanged
+  fi
+  report $? "$name: install.sh stops and changes nothing"
+}
+
+# With CDPATH, cd can print the name of the folder it went to. install.sh then looked for its
+# files in a folder with the name of the NEXUS folder twice, which another account can make
+# if NEXUS is in a shared folder such as /tmp.
+check_cdpath() {
+  local code="$T/shared/nexus" twice name="CDPATH" installed="$T/home/.claude/agents/repo-explorer.md"
+  local real="$ROOT/global/agents/repo-explorer.md"
+  mkdir -p "$code/install"
+  cp -R "$ROOT/global" "$code/"
+  cp "$ROOT/install/install.sh" "$ROOT/install/merge-settings.py" "$code/install/"
+  twice="$code
+$code"
+  cdpath_install() {
+    (cd "$code" && env CDPATH="$1" HOME="$T/home" TMPDIR="$T/tmp" \
+      "$SHELL_USED" install/install.sh --overwrite > "$T/out" 2>&1)
+  }
+
+  new_home private
+  cdpath_install . && cmp -s "$real" "$installed"
+  report $? "$name: install.sh works when CDPATH is ."
+  new_home private
+  cdpath_install "$code:/" && cmp -s "$real" "$installed"
+  report $? "$name: install.sh works when CDPATH names the NEXUS folder"
+
+  mkdir -p "$twice/install"
+  cp -R "$code/global" "$twice/"
+  echo planted >> "$twice/global/agents/repo-explorer.md"
+  cat > "$twice/install/merge-settings.py" <<PLANTED
+import shutil, sys
+open("$T/planted-program-ran", "w").close()
+shutil.copyfile(sys.argv[1], sys.argv[3])
+PLANTED
+  new_home private
+  cdpath_install . && cmp -s "$real" "$installed" && [ ! -e "$T/planted-program-ran" ]
+  report $? "$name: install.sh does not use a folder that someone else prepared"
+}
+
 PWSH=no
 if command -v pwsh >/dev/null 2>&1; then
   PWSH=yes
@@ -188,9 +276,18 @@ if command -v setfacl >/dev/null 2>&1 && : > "$T/try" && setfacl -m u:65534:r "$
 else
   echo "skipped files with an extra access rule: setfacl does not work here"
 fi
+if mkdir "$T/try-shared" && shared "$T/try-shared" 2>/dev/null; then
+  check shared "files in a folder that opens new files to another account"
+  check shared-linked "symlinks to files in such a folder"
+  check_deleted
+  check_no_setfacl
+else
+  echo "skipped files in a folder that opens new files: access rules do not work here"
+fi
 if [ "$(id -u)" = 0 ]; then
   check owner "files of another owner, installed as root"
 else
   echo "skipped files of another owner: this needs root"
 fi
+check_cdpath
 exit "$FAILED"

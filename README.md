@@ -78,14 +78,19 @@ copies can contain anything your settings contain, including keys, so delete old
 when you no longer need them. The PowerShell installer gives each copy the same Windows
 access rules as the original, and a restore brings those rules back.
 
+If your `.claude` folder has access rules (ACLs) that open new files to another account,
+`install.sh` does not pass them on to the files it replaces or to the backup. On Linux it
+needs the program `setfacl` for that (package `acl`), and stops without it.
+
 The installers warn if hooks are turned off, and about broad allow rules, including the
 `git diff`, `git log` and `rg` rules from NEXUS 1.0.0. They do not remove them. Use
 `/permissions` to do that.
 
 ### Undo or recover
 
-If an install fails or you press Ctrl+C, it rolls back what it changed. If the computer or
-terminal stopped before a rollback could finish, or to undo a finished install, run:
+If an install fails or you press Ctrl+C before the last change, it rolls back what it
+changed. If the computer or terminal stopped before a rollback could finish, or to undo a
+finished install, run:
 
 ```bash
 bash install/install.sh --restore ~/.claude/nexus-backups/<timestamp>
@@ -104,6 +109,27 @@ The PowerShell installer exits with 0 if the change was completed, 130 if you ca
 and nothing stayed changed, and 1 if it failed. If Ctrl+C comes after the last change, the
 change counts as completed. In about the first half second, while PowerShell itself starts,
 Ctrl+C can be ignored or can stop it with 0, so also check the last message.
+
+### Known limitations of `install.sh`
+
+None of these loses a file or gives anyone else access.
+
+- **Ctrl+C right after the last change:** the change is complete and stays, but the
+  installer exits with 130 and does not say so. Any warnings are not shown either. Run the
+  same command again: if it says that nothing was changed, the change was complete. You can
+  undo it with the backup folder that the installer named.
+- **Files you deleted after an install:** a restore brings back the content, but with
+  permissions 0600, also if other accounts could read the file before. A deleted symlink
+  comes back as a normal file. The copy in the backup folder still has the old permissions.
+  Do not run the installer with `sudo`: files that it creates would belong to root, and
+  you could not read them.
+- **Read-only files:** if a file that must change is read-only, for example 0400, the
+  installer stops and rolls back. The error names a temporary file, `.nexus.` and six
+  characters, in the same folder. Run `chmod u+w` on your own file, then install again.
+- **Locked files on macOS:** if a file that must change is locked (`chflags uchg`), the
+  installer rolls back but leaves a hidden, locked copy named `.nexus.` and six characters
+  in the same folder. It has the permissions of your file and can contain your settings.
+  Run `chflags nouchg` on both, then delete the copy.
 
 ## Install project template
 
