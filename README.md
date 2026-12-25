@@ -55,24 +55,32 @@ to add by hand.
 
 - `settings.json`: your settings and rules stay. Missing NEXUS rules are added.
   An `ask` or `deny` rule from NEXUS wins over a matching `allow` rule of yours.
-- `CLAUDE.md`: your text stays. NEXUS goes in a block between `NEXUS:BEGIN` and
-  `NEXUS:END`, which later installs replace. Write your own text outside it.
+- `CLAUDE.md`: your text stays, with its line endings. NEXUS goes in a block between
+  `NEXUS:BEGIN` and `NEXUS:END`, which later installs replace. Write your own text
+  outside it.
 - `agents/`, `skills/` and `nexus/`: if a file with the same name as a NEXUS file exists and is
   different, the installer lists it and stops without changing anything. Run it again
   with `--overwrite` (`-Overwrite` in PowerShell) to replace those files. You also need
   this to update an earlier NEXUS install. Other files are never touched.
 
+An existing `CLAUDE.md` or `settings.json` must be UTF-8 text. If it uses another
+encoding, or `settings.json` has comments, the installer stops without changing anything.
+Close Claude Code before installing. If a file changes while the installer runs, it stops.
+
 Every file that changes is first copied to `~/.claude/nexus-backups/<timestamp>/`. The
 copies can contain anything your settings contain, including keys, so delete old ones
 when you no longer need them.
 
-The installers warn about broad allow rules, including the `git diff`, `git log` and `rg`
-rules from NEXUS 1.0.0. They do not remove them. Use `/permissions` to do that.
+The installers warn if hooks are turned off, and about broad allow rules, including the
+`git diff`, `git log` and `rg` rules from NEXUS 1.0.0. They do not remove them. Use
+`/permissions` to do that.
 
 ### Undo or recover
 
-If an install fails or is interrupted, it rolls back what it changed. If the computer
-stopped before that could happen, or to undo a finished install, run:
+If an install fails, it rolls back what it changed. Ctrl+C also rolls back in the shell
+installer. The PowerShell installer ignores Ctrl+C during the moment when files change. If
+the computer or terminal stopped before a rollback could finish, or to undo a finished
+install, run:
 
 ```bash
 bash install/install.sh --restore ~/.claude/nexus-backups/<timestamp>
@@ -82,8 +90,10 @@ bash install/install.sh --restore ~/.claude/nexus-backups/<timestamp>
 .\install\install.ps1 -Restore "$HOME\.claude\nexus-backups\<timestamp>"
 ```
 
-This puts back the saved files and removes the ones NEXUS added. It backs up the current
-files first, so a restore can be undone too.
+This checks the whole backup first and refuses one that is incomplete or modified. It then
+puts back the saved files, removes the ones that install added, and backs up the current
+files, so a restore can be undone too. The check finds damage, not deliberate tampering, so
+only restore backups made on your own computer.
 
 ## Install project template
 

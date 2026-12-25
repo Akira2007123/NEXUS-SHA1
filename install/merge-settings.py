@@ -4,8 +4,10 @@ Usage: merge-settings.py EXISTING NEXUS OUTPUT
 
 Every existing setting and rule is kept. Missing NEXUS settings and rules are added.
 EXISTING is never written. Prints a warning for each existing setting that weakens
-the NEXUS approval rules. Exits non-zero, with no output file, if EXISTING is unusable.
+the NEXUS approval rules. Exits non-zero if EXISTING is unusable, which includes text
+that is not UTF-8 and repeated keys, because merging would lose data.
 """
+import codecs
 import json
 import sys
 
@@ -35,12 +37,26 @@ def merge(existing, nexus, path=""):
     return existing
 
 
+def reject_repeats(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("an object repeats a key, and merging would drop one of the values")
+    return result
+
+
 def find_warnings(settings):
-    permissions = settings.get("permissions", {}) if isinstance(settings, dict) else {}
-    if not isinstance(permissions, dict):
+    if not isinstance(settings, dict):
         return []
+    warnings = []
+    if settings.get("disableAllHooks"):
+        warnings.append(
+            "your settings turn hooks off (disableAllHooks), so NEXUS cannot detect a "
+            "project that replaces its specialists")
+    permissions = settings.get("permissions", {})
+    if not isinstance(permissions, dict):
+        return warnings
     allow = permissions.get("allow", [])
-    warnings = [
+    warnings += [
         f"your allow rule {rule} is broad and can skip approval prompts"
         for rule in (allow if isinstance(allow, list) else [])
         if isinstance(rule, str) and rule.replace(":*)", " *)") in BROAD_RULES
@@ -57,9 +73,10 @@ def main():
     with open(nexus_path, encoding="utf-8") as f:
         nexus = json.load(f)
     try:
-        with open(existing_path, encoding="utf-8-sig") as f:
-            text = f.read()
-        existing = json.loads(text) if text.strip() else {}
+        with open(existing_path, "rb") as f:
+            raw = f.read()
+        text = raw.decode("utf-8-sig")
+        existing = json.loads(text, object_pairs_hook=reject_repeats) if text.strip() else {}
         warnings = find_warnings(existing)
         if isinstance(existing, dict) and isinstance(existing.get("permissions"), dict):
             if existing["permissions"].get("defaultMode") in LOOSE_MODES:
@@ -68,8 +85,10 @@ def main():
                 del nexus["permissions"]["disableBypassPermissionsMode"]
         merged = merge(existing, nexus)
     except ValueError as error:
-        sys.exit(f"Cannot merge {existing_path}: {error}")
-    with open(output_path, "w", encoding="utf-8") as f:
+        sys.exit(f"Cannot merge settings.json: {error}")
+    # Keep a byte order mark if the file had one.
+    encoding = "utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf-8"
+    with open(output_path, "w", encoding=encoding) as f:
         json.dump(merged, f, indent=2, ensure_ascii=False)
         f.write("\n")
     for warning in warnings:
