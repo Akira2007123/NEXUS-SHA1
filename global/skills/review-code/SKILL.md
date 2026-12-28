@@ -11,6 +11,8 @@ disable-model-invocation: true
 3. Check correctness, regressions, error handling, security, performance, and maintainability.
 4. Use code-reviewer for independent review when useful.
 5. Use security-auditor when security boundaries changed.
+   Neither agent can run Git: include the full diff, any untracked file paths and the
+   intended behavior in its prompt.
 6. Do not modify files.
 7. Return prioritized findings with evidence and remediation.
 8. If no findings, state review scope and limitations.

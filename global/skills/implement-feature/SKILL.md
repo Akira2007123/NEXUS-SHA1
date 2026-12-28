@@ -16,7 +16,8 @@ Input: feature request and acceptance criteria.
 6. Implement with one write owner per file set.
 7. Run targeted tests and type/lint checks where available.
 8. Use code-reviewer for significant changes.
-9. Use security-auditor for security-sensitive changes.
+9. Use security-auditor for security-sensitive changes. Neither reviewer can run Git:
+   include the full diff and any untracked file paths in its prompt.
 10. Report files, tests, outcomes, risks, and remaining work.
 
 Ask before destructive actions, production changes, deployments, remote Git actions,

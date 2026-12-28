@@ -1,0 +1,93 @@
+
+name: Phase 1 Safety
+
+on:
+  push:
+    branches:
+      - nexus/phase-1-safety
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux Regression Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run agent checks
+        run: bash tests/test-check-agents.sh
+
+      - name: Run access checks
+        run: bash tests/test-install-access.sh
+
+      - name: Run interrupt checks
+        run: bash tests/test-install-interrupt.sh
+
+  macos:
+    name: macOS Bash 3.2 Regression Tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify system Bash
+        run: |
+          /bin/bash --version
+          /bin/bash -c 'echo "macOS system Bash: $BASH_VERSION"'
+
+      - name: Run agent checks
+        run: /bin/bash tests/test-check-agents.sh /bin/bash
+
+      - name: Run access checks
+        run: /bin/bash tests/test-install-access.sh /bin/bash
+
+      - name: Run interrupt checks
+        run: /bin/bash tests/test-install-interrupt.sh /bin/bash
+
+  windows-powershell-51:
+    name: Windows PowerShell 5.1
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify PowerShell 5.1
+        shell: powershell
+        run: |
+          $PSVersionTable.PSVersion
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+            throw "Windows PowerShell 5.1 is required"
+          }
+
+      - name: Run agent hook tests
+        shell: powershell
+        run: .\tests\test-check-agents.ps1
+
+      - name: Run Windows installer tests
+        shell: powershell
+        run: .\tests\test-install-windows.ps1
+
+  windows-powershell-7:
+    name: Windows PowerShell 7
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify PowerShell 7
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion
+          if ($PSVersionTable.PSVersion.Major -lt 7) {
+            throw "PowerShell 7 or later is required"
+          }
+
+      - name: Run agent hook tests
+        shell: pwsh
+        run: .\tests\test-check-agents.ps1
+
+      - name: Run Windows installer tests
+        shell: pwsh
+        run: .\tests\test-install-windows.ps1
