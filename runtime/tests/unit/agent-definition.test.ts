@@ -45,8 +45,8 @@ test("tools must be named one by one, so that no agent gets all of them by accid
   assert.ok(AgentDefinitionSchema.safeParse({ ...reviewer, tools: [] }).success);
 });
 
-// global/agents/ stays the source of the definitions. The adapter that reads it comes in a
-// later milestone, so this reads only the simple form that these files have.
+// global/agents/ is the source of the definitions. This reads the files without the parser in
+// src/, so that a mistake in the parser cannot hide a file that does not fit the contract.
 const folder = new URL("../../../global/agents/", import.meta.url);
 const files = readdirSync(folder).filter((name) => name.endsWith(".md"));
 

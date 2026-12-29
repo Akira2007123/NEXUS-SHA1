@@ -1,5 +1,9 @@
 // Everything that other parts of NEXUS may use. Import from here, not from single files.
+export { AgentCapabilitySchema, type AgentCapability } from "./agents/agent-capabilities.ts";
 export { AgentDefinitionSchema, type AgentDefinition } from "./agents/agent-definition.ts";
+export { loadAgentRegistry } from "./agents/agent-loader.ts";
+export { AgentFileError } from "./agents/agent-parser.ts";
+export { AgentRegistry, AgentRegistryError } from "./agents/agent-registry.ts";
 export {
   nextSubtaskStatuses,
   transitionSubtask,
