@@ -26,6 +26,8 @@ more only when the work is independent and the user authorizes the added scope.
   every file they change.
 - `tests/`: regression tests for the installers and the specialist check. They use
   temporary folders only and are not installed.
+- `runtime/`: the TypeScript foundation of the future Core Engine. It does not run agents
+  yet and is not installed. See `runtime/README.md`.
 
 ## Install on Windows (PowerShell)
 

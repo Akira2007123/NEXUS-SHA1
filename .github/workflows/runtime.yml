@@ -1,0 +1,46 @@
+name: Runtime
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      # One failure must not hide the results of the other platforms and versions.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # From "engines" in runtime/package.json: the two lowest versions that it allows, and
+        # the newest release of each version that Node.js still supports.
+        node: ["22.18.0", "22.x", "24.0.0", "24.x", "26.x"]
+    defaults:
+      run:
+        shell: bash
+        working-directory: runtime
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install the packages in the lockfile
+        run: npm ci
+
+      - name: Run the unit tests
+        run: npm test | tee "$RUNNER_TEMP/tests.log"
+
+      # node --test also succeeds when it finds no test files at all.
+      - name: Check that tests were found
+        run: grep -E '^[^ ]+ pass [1-9]' "$RUNNER_TEMP/tests.log"
+
+      - name: Check the types
+        run: npm run typecheck
