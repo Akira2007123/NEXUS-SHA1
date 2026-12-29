@@ -1,0 +1,188 @@
+# NEXUS runtime
+
+The foundation of the Core Engine that the CLI and the Dashboard will share. This first
+milestone (Phase 2, M1) defines what a task is, checks data against that, and decides which
+changes of status are allowed.
+
+It does not run agents, call a model, save anything or have an interface yet. The installers
+do not copy this folder, and nothing in `global/`, `install/` or `project-template/` uses it.
+
+## Commands
+
+Needs Node.js 22.18 or later in version 22, or version 24 or later. These versions run
+TypeScript files directly, so there is no build step.
+
+```bash
+cd runtime
+npm ci
+npm test
+npm run typecheck
+```
+
+The tests read only this repository. They do not use your home folder, the network or the
+clock.
+
+For every pull request to `main`, `.github/workflows/runtime.yml` runs the same three commands
+on Linux, macOS and Windows with the Node.js versions above. If you change `engines` in
+`package.json`, change the versions in that file too.
+
+## Modules
+
+| Folder | What it does | May use |
+| --- | --- | --- |
+| `src/core/primitives.ts` | IDs, timestamps and text | nothing |
+| `src/core/tasks/` | Requests, tasks, subtasks, plans and execution modes | `primitives.ts` |
+| `src/core/lifecycle/` | The allowed changes of status | `primitives.ts`, `tasks` |
+| `src/agents/` | The contract of an agent definition | `core` |
+| `src/results/` | The contract of an agent's result | `core` |
+| `src/storage/interfaces/` | What the engine needs from any storage. No implementation yet | `core` |
+| `src/index.ts` | Everything that other code may import | all |
+
+`tests/unit/module-boundaries.test.ts` checks what the folders directly in `src/` import from
+each other. It also refuses imports in a circle and imports of any package except `zod`, so a
+database or web framework cannot slip in. It does not see what needs no import, such as
+`fetch()` or `process`. Add a folder when a milestone needs it, not before.
+
+## Models
+
+Each model is a Zod schema, and its TypeScript type comes from that schema, so the two cannot
+disagree. Checked data cannot be changed. Unknown fields are refused, and so is an optional
+field that is `undefined`: leave it out instead.
+
+| Model | What it is | Who makes it | Who may change it |
+| --- | --- | --- | --- |
+| `TaskRequest` | What the user asked for | The CLI or the Dashboard | Nobody |
+| `Task` | One request that NEXUS works on | Core Engine, `createTask` | Core Engine, `transitionTask` |
+| `Subtask` | One step, for one agent | Planner, `createSubtask` | Core Engine, `transitionSubtask` |
+| `SubtaskPlan` | All subtasks of one task | Planner | See `Subtask` |
+| `AgentDefinition` | A specialist and its tools | A file in `global/agents/` | The runtime only reads it |
+| `AgentResult` | How one attempt ended | Whatever runs the agent | Nobody |
+
+- **IDs** are a kind and a UUID, such as `task_3f2b8c1e-9d4a-4c6b-8e7f-0a1b2c3d4e5f`. They
+  never change and are safe as file names. An agent's ID is the `name` in its file. A result
+  has no ID of its own: `subtaskId` and `attempt` identify it.
+- **Timestamps** are in UTC, exactly as `Date.toISOString()` writes them. An agent definition
+  has none, because Git keeps the history of its file.
+- **Dependencies** are in `dependsOn`, a list of subtask IDs, which is empty if there are
+  none. `SubtaskPlanSchema` refuses a dependency outside the plan and subtasks that wait for
+  each other in a circle.
+- **Status** of a task and of its subtasks is separate. A subtask points to its task with
+  `taskId`, and the task does not repeat anything about its subtasks.
+- **Execution mode** is `sequential` unless the request names another one. `parallel` and
+  `hybrid` can be recorded, but nothing runs them yet.
+- **Tools** of an agent must be listed. In Claude Code, an agent file without `tools` gets
+  every tool, and the runtime refuses such a definition instead. The setting `omitClaudeMd`
+  of `repo-explorer` is not part of the contract, because it is about how Claude Code starts
+  the agent.
+
+```ts
+import { createTask, TaskIdSchema, TaskRequestSchema, TimestampSchema, transitionTask }
+  from "./src/index.ts";
+
+const now = () => TimestampSchema.parse(new Date().toISOString());
+const request = TaskRequestSchema.parse({
+  id: `request_${crypto.randomUUID()}`,
+  objective: "Fix the export button",
+  requestedAt: now(),
+});
+const id = TaskIdSchema.parse(`task_${crypto.randomUUID()}`);
+const task = createTask({ id, request, at: now() });
+const checked = transitionTask(task, { to: "validating" }, now());
+```
+
+## Changes of status
+
+`transitionTask` and `transitionSubtask` give a new object, or throw `InvalidTransitionError`
+if the change is not in these tables. They save nothing. `nextTaskStatuses` and
+`nextSubtaskStatuses` list what may follow.
+
+### Task
+
+| From | To |
+| --- | --- |
+| `created` | `validating`, `cancelled` |
+| `validating` | `planning`, `failed`, `cancelled` |
+| `planning` | `queued`, `waiting_approval`, `blocked`, `failed`, `cancelled` |
+| `queued` | `running`, `blocked`, `failed`, `cancelled` |
+| `running` | `succeeded`, `waiting_approval`, `blocked`, `failed`, `cancelled` |
+| `waiting_approval` | back to `planning` or `running`, `failed`, `cancelled` |
+| `blocked` | back to `planning`, `queued` or `running`, `failed`, `cancelled` |
+| `succeeded`, `failed`, `cancelled` | nothing |
+
+### Subtask
+
+| From | To |
+| --- | --- |
+| `pending` | `ready`, `blocked`, `cancelled` |
+| `ready` | `running`, `waiting_approval`, `blocked`, `failed`, `cancelled` |
+| `running` | `succeeded`, `ready` (try again), `waiting_approval`, `blocked`, `failed`, `cancelled` |
+| `waiting_approval` | back to `ready` or `running`, `failed`, `cancelled` |
+| `blocked` | back to `pending`, `ready` or `running`, `failed`, `cancelled` |
+| `succeeded`, `failed`, `cancelled` | nothing |
+
+### Rules behind the tables
+
+- **Waiting for other subtasks.** A subtask is `pending` until every subtask in `dependsOn`
+  has succeeded, and then `ready`. `transitionSubtask` sees only one subtask and cannot check
+  this, so the Core Engine must.
+- **Pauses.** `waiting_approval` and `blocked` interrupt the work. `resumeStatus` holds the
+  interrupted status, and the work can only go back to that one. So approving a plan does not
+  let a task skip the queue.
+- **The end.** `succeeded`, `failed` and `cancelled` are final.
+- **Trying again.** A failed attempt is not a failed subtask. The subtask goes from `running`
+  back to `ready`, and `attempts` goes up when it starts again. It becomes `failed` only when
+  nobody will try again. To try an ended task again, make a new task with `retryOf`.
+- **Failing and cancelling.** A failed task or subtask has a `failure` with a code and a
+  message. A cancelled one has a `cancellation` that says whether the user or the system
+  stopped it.
+- **Clock.** If the computer's clock goes back, the last known time is used.
+
+## Who checks what
+
+The schemas and the lifecycle check what one value shows by itself: one object, one plan, or
+one change of status. A rule that needs anything else, such as a second task or the result of
+a subtask, is the job of the Core Engine. There is no Core Engine yet, so nothing enforces
+those rules today.
+
+### Checked in M1
+
+| What | Where |
+| --- | --- |
+| The form of every field, and no unknown fields | The schema of each model |
+| The fields fit the status, such as a `failure` only when `failed` | `TaskSchema`, `SubtaskSchema`, `AgentResultSchema` |
+| Times do not go back | The same schemas |
+| `attempts` is above 0 exactly when the subtask has started | `SubtaskSchema` |
+| A task does not retry itself, and a subtask does not wait for itself | `TaskSchema`, `SubtaskSchema` |
+| The subtasks of a plan have one task and different IDs. Their dependencies are in the plan and form no circle | `SubtaskPlanSchema` |
+| One change of status is in the tables above | `transitionTask`, `transitionSubtask` |
+
+### Not checked in M1
+
+| Subject | What M1 accepts | What the Core Engine must check |
+| --- | --- | --- |
+| **Status of a task and its subtasks** | A task that is `succeeded` while a subtask is `running`. A subtask that starts while its task is `queued` or `cancelled` | A subtask starts only while its task is `running`. A task is `succeeded` only when all its subtasks have ended |
+| **`retryOf`** | The ID of a task that does not exist or has not ended | When it makes the new task: the old one exists and has ended. Circles are then impossible, because `retryOf` never changes |
+| **Dependencies that are ready** | A subtask that is `ready` or `running` while a subtask in its `dependsOn` is `pending` or `failed`, also inside one plan | Before `ready`: every subtask in `dependsOn` is `succeeded`. That status is final, so once is enough |
+| **A new plan** | A plan for an unknown task, with unknown agents, or with subtasks that already ran | The task and the agents exist, and every subtask is `pending` |
+| **Results** | A result with another agent or task than its subtask, or for an attempt that never started | `taskId`, `agentId` and `attempt` are those of the subtask, and it is `running` |
+| **Approvals** | Work that leaves `waiting_approval` without an answer | The approval is recorded and is for this question |
+| **History** | An object that somebody wrote as `succeeded` by hand | Statuses change only through the lifecycle functions |
+
+- `SubtaskPlanSchema` has all subtasks of a task, so it could check whether dependencies are
+  ready. It leaves that out, so that one place decides when a subtask may start. The schema
+  only says whether the plan can be finished.
+- A task and its subtasks are saved one by one. If the program stops in between, their statuses
+  can disagree. So the Core Engine must also check these rules for what it reads when it starts.
+
+## Not decided here
+
+The Core Engine has to settle these when it is built:
+
+- What happens to the subtasks when a task ends.
+- What happens when a subtask fails: to the subtasks that wait for it, and to the task. This
+  includes whether a task can still be `succeeded`.
+- How often to try again.
+- How an approval is asked for and recorded. A status only says that the work waits. It is not
+  proof that somebody approved. Each question needs its own ID, so that a late answer to one
+  cannot count for the next.
+- How to stop an agent that is working before its subtask becomes `cancelled`.
