@@ -13,6 +13,7 @@ const MAY_USE: Record<string, string[]> = {
   agents: ["core"],
   results: ["core"],
   storage: ["core"],
+  application: ["core", "storage"],
 };
 const PACKAGES = ["zod"];
 /** The only files that may use modules of Node.js, and which ones. */

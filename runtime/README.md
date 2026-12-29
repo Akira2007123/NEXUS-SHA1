@@ -3,10 +3,11 @@
 The foundation of the Core Engine that the CLI and the Dashboard will share. It defines what a
 task is, checks data against that, and decides which changes of status are allowed (Phase 2,
 M1). It also loads the agents of `global/agents/` and finds the right one for a kind of work
-(M2).
+(M2), and creates tasks and finds them again (M3.1).
 
-It does not run agents, call a model, save anything or have an interface yet. The installers
-do not copy this folder, and nothing in `global/`, `install/` or `project-template/` uses it.
+It does not run agents, call a model or have an interface yet, and it has no storage of its
+own. The installers do not copy this folder, and nothing in `global/`, `install/` or
+`project-template/` uses it.
 
 ## Commands
 
@@ -38,6 +39,7 @@ on Linux, macOS and Windows with the Node.js versions above. If you change `engi
 | `src/agents/` | The contract of an agent definition, and the registry of the agents | `core` |
 | `src/results/` | The contract of an agent's result | `core` |
 | `src/storage/interfaces/` | What the engine needs from any storage. No implementation yet | `core` |
+| `src/application/` | What the CLI and the Dashboard can ask for. Only `TaskService` so far | `core`, `storage` |
 | `src/index.ts` | Everything that other code may import | all |
 
 `tests/unit/module-boundaries.test.ts` checks what the folders directly in `src/` import from
@@ -55,7 +57,7 @@ field that is `undefined`: leave it out instead.
 | Model | What it is | Who makes it | Who may change it |
 | --- | --- | --- | --- |
 | `TaskRequest` | What the user asked for | The CLI or the Dashboard | Nobody |
-| `Task` | One request that NEXUS works on | Core Engine, `createTask` | Core Engine, `transitionTask` |
+| `Task` | One request that NEXUS works on | `TaskService`, with `createTask` | Core Engine, `transitionTask` |
 | `Subtask` | One step, for one agent | Planner, `createSubtask` | Core Engine, `transitionSubtask` |
 | `SubtaskPlan` | All subtasks of one task | Planner | See `Subtask` |
 | `AgentDefinition` | A specialist and its tools | A file in `global/agents/` | The runtime only reads it |
@@ -159,6 +161,31 @@ would use instead. `check-agents` in `global/nexus/` asks the user about the sec
 An agent needs its file, its capabilities in `agent-capabilities.ts`, and its place in
 `tests/integration/agent-loader.test.ts`. Outside the runtime, it also needs its name in both
 `check-agents` files, and its name and its use in `global/CLAUDE.md`.
+
+## Task service
+
+`TaskService` creates a task from a request, saves it, and finds it again. It does not start or
+change a task.
+
+```ts
+import { TaskIdSchema, TaskService, TimestampSchema } from "./src/index.ts";
+
+const service = new TaskService({
+  repository, // a TaskRepository. The runtime has none yet
+  newTaskId: () => TaskIdSchema.parse(`task_${crypto.randomUUID()}`),
+  now: () => TimestampSchema.parse(new Date().toISOString()),
+});
+
+const task = await service.create(request); // a TaskRequest. The task is saved and "created"
+await service.get(task.id);                 // the task as it is now
+```
+
+- **The three dependencies have no default.** So a test can choose every ID and time.
+- **A request that is not valid** gives a `ZodError`. No ID is used and nothing is saved.
+- **A task that does not exist** gives a `TaskNotFoundError` with its ID.
+- **An error of the repository** reaches the caller unchanged. The service does not try again.
+
+The same request can be given twice, and then there are two tasks for it.
 
 ## Changes of status
 
