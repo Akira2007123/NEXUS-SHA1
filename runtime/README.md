@@ -1,8 +1,9 @@
 # NEXUS runtime
 
-The foundation of the Core Engine that the CLI and the Dashboard will share. This first
-milestone (Phase 2, M1) defines what a task is, checks data against that, and decides which
-changes of status are allowed.
+The foundation of the Core Engine that the CLI and the Dashboard will share. It defines what a
+task is, checks data against that, and decides which changes of status are allowed (Phase 2,
+M1). It also loads the agents of `global/agents/` and finds the right one for a kind of work
+(M2).
 
 It does not run agents, call a model, save anything or have an interface yet. The installers
 do not copy this folder, and nothing in `global/`, `install/` or `project-template/` uses it.
@@ -19,8 +20,9 @@ npm test
 npm run typecheck
 ```
 
-The tests read only this repository. They do not use your home folder, the network or the
-clock.
+The tests read only this repository. The tests in `tests/integration/` also write to a new
+folder in the temporary folder of the system, and remove it at the end. No test uses your home
+folder, the network or the clock.
 
 For every pull request to `main`, `.github/workflows/runtime.yml` runs the same three commands
 on Linux, macOS and Windows with the Node.js versions above. If you change `engines` in
@@ -33,15 +35,16 @@ on Linux, macOS and Windows with the Node.js versions above. If you change `engi
 | `src/core/primitives.ts` | IDs, timestamps and text | nothing |
 | `src/core/tasks/` | Requests, tasks, subtasks, plans and execution modes | `primitives.ts` |
 | `src/core/lifecycle/` | The allowed changes of status | `primitives.ts`, `tasks` |
-| `src/agents/` | The contract of an agent definition | `core` |
+| `src/agents/` | The contract of an agent definition, and the registry of the agents | `core` |
 | `src/results/` | The contract of an agent's result | `core` |
 | `src/storage/interfaces/` | What the engine needs from any storage. No implementation yet | `core` |
 | `src/index.ts` | Everything that other code may import | all |
 
 `tests/unit/module-boundaries.test.ts` checks what the folders directly in `src/` import from
 each other. It also refuses imports in a circle and imports of any package except `zod`, so a
-database or web framework cannot slip in. It does not see what needs no import, such as
-`fetch()` or `process`. Add a folder when a milestone needs it, not before.
+database or web framework cannot slip in. Only `agents/agent-loader.ts` may import modules of
+Node.js, to read files. The test does not see what needs no import, such as `fetch()` or
+`process`. Add a folder when a milestone needs it, not before.
 
 ## Models
 
@@ -89,6 +92,73 @@ const id = TaskIdSchema.parse(`task_${crypto.randomUUID()}`);
 const task = createTask({ id, request, at: now() });
 const checked = transitionTask(task, { to: "validating" }, now());
 ```
+
+## Agent registry
+
+`loadAgentRegistry()` reads every `.md` file in `global/agents/`, leaves other files alone, and
+gives an `AgentRegistry`. After that, nothing can add, change or remove an agent.
+
+```ts
+import { AgentIdSchema, loadAgentRegistry } from "./src/index.ts";
+
+const registry = await loadAgentRegistry();
+registry.list();                                         // all agents
+registry.find(AgentIdSchema.parse("code-reviewer"));     // one agent, or undefined
+registry.findByCapability("review_code");                // a list, which can be empty
+```
+
+| Step | Where |
+| --- | --- |
+| Find the files and read them | `agent-loader.ts` |
+| Turn the text of a file into data | `agent-parser.ts` |
+| Check the data | `AgentDefinitionSchema` for the fields, `AgentRegistry` for what agents have in common |
+| Register the agents and search them | `agent-registry.ts` |
+| Say what each agent is for | `agent-capabilities.ts` |
+
+### Capabilities
+
+A capability is a kind of work that an agent can be chosen for. It gives no permission: what an
+agent may use is only in its `tools`.
+
+| Agent | Capabilities |
+| --- | --- |
+| `repo-explorer` | `explore_repository` |
+| `architecture-planner` | `plan_architecture` |
+| `software-developer` | `implement_change`, `write_tests` |
+| `test-engineer` | `run_checks` |
+| `code-reviewer` | `review_code` |
+| `security-auditor` | `review_security` |
+
+This table is in the runtime because the agent files have no field for it, and the installers
+copy those files to users.
+
+### What is refused
+
+One mistake stops everything, so NEXUS never works with only some of its agents.
+`AgentFileError` names the file and mostly the line. `AgentRegistryError` names the agent.
+
+- **A file in another form than the six have.** Claude Code reads the same files as YAML. The
+  parser accepts only `name: value` and one tool on each line. A value must start with a letter.
+  It cannot have hidden characters, `: `, ` #`, `---` or `\n`, or be a word such as `null` or
+  `yes`. So the runtime cannot see fewer tools than Claude Code does.
+- **An unknown setting**, such as `permissionMode`. Claude Code would follow it, and the runtime
+  would not know about it.
+- **No tools**, because Claude Code then gives the agent every tool. For the same reason, `*` and
+  `mcp__server`, which means every tool of that server: write `mcp__server__tool`.
+- **A file name that is not the ID**, and a folder or a link in `global/agents/`.
+- **Two agents with the same ID.**
+- **An agent without capabilities**, and capabilities without their agent. So an agent file that
+  is lost is noticed.
+
+The registry shows the files of this repository. It does not look at what is installed in
+`~/.claude/agents/`, or at a project that has its own agent with the same name, which Claude Code
+would use instead. `check-agents` in `global/nexus/` asks the user about the second case.
+
+### Adding an agent
+
+An agent needs its file, its capabilities in `agent-capabilities.ts`, and its place in
+`tests/integration/agent-loader.test.ts`. Outside the runtime, it also needs its name in both
+`check-agents` files, and its name and its use in `global/CLAUDE.md`.
 
 ## Changes of status
 
@@ -163,7 +233,7 @@ those rules today.
 | **Status of a task and its subtasks** | A task that is `succeeded` while a subtask is `running`. A subtask that starts while its task is `queued` or `cancelled` | A subtask starts only while its task is `running`. A task is `succeeded` only when all its subtasks have ended |
 | **`retryOf`** | The ID of a task that does not exist or has not ended | When it makes the new task: the old one exists and has ended. Circles are then impossible, because `retryOf` never changes |
 | **Dependencies that are ready** | A subtask that is `ready` or `running` while a subtask in its `dependsOn` is `pending` or `failed`, also inside one plan | Before `ready`: every subtask in `dependsOn` is `succeeded`. That status is final, so once is enough |
-| **A new plan** | A plan for an unknown task, with unknown agents, or with subtasks that already ran | The task and the agents exist, and every subtask is `pending` |
+| **A new plan** | A plan for an unknown task, with unknown agents, or with subtasks that already ran | The task exists, `AgentRegistry` finds the agents, and every subtask is `pending` |
 | **Results** | A result with another agent or task than its subtask, or for an attempt that never started | `taskId`, `agentId` and `attempt` are those of the subtask, and it is `running` |
 | **Approvals** | Work that leaves `waiting_approval` without an answer | The approval is recorded and is for this question |
 | **History** | An object that somebody wrote as `succeeded` by hand | Statuses change only through the lifecycle functions |

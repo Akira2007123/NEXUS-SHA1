@@ -15,6 +15,10 @@ const MAY_USE: Record<string, string[]> = {
   storage: ["core"],
 };
 const PACKAGES = ["zod"];
+/** The only files that may use modules of Node.js, and which ones. */
+const NODE_IMPORTS: Record<string, string[]> = {
+  "agents/agent-loader.ts": ["node:fs/promises", "node:path"],
+};
 
 const src = fileURLToPath(new URL("../../src", import.meta.url));
 const files = readdirSync(src, { recursive: true, encoding: "utf8" })
@@ -33,8 +37,9 @@ test("there are source files, and every import of a file is found", () => {
   assert.ok(files.length > 5);
   for (const [file, names] of imports) {
     if (file === "index.ts") assert.ok(names.length > 5);
+    const allowed = [...PACKAGES, ...files, ...(NODE_IMPORTS[file] ?? [])];
     for (const name of names) {
-      assert.ok(PACKAGES.includes(name) || files.includes(name), `${file} uses ${name}`);
+      assert.ok(allowed.includes(name), `${file} uses ${name}`);
     }
   }
 });
