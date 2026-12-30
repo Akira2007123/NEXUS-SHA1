@@ -3,8 +3,8 @@
 The foundation of the Core Engine that the CLI and the Dashboard will share. It defines what a
 task is, checks data against that, and decides which changes of status are allowed (Phase 2,
 M1). It also loads the agents of `global/agents/` and finds the right one for a kind of work
-(M2), creates tasks and finds them again (M3.1), and checks and saves the plan of a task
-(M3.2).
+(M2), creates tasks and finds them again (M3.1), checks and saves the plan of a task (M3.2), and
+changes the status of saved tasks and subtasks (M3.3).
 
 It does not run agents, call a model or have an interface yet, and it has no storage of its
 own. The installers do not copy this folder, and nothing in `global/`, `install/` or
@@ -40,7 +40,7 @@ on Linux, macOS and Windows with the Node.js versions above. If you change `engi
 | `src/agents/` | The contract of an agent definition, and the registry of the agents | `core` |
 | `src/results/` | The contract of an agent's result | `core` |
 | `src/storage/interfaces/` | What the engine needs from any storage. No implementation yet | `core` |
-| `src/application/` | What other parts of NEXUS can ask for: `TaskService` and `SubtaskPlanService` | `core`, `storage`, `agents` |
+| `src/application/` | What other parts of NEXUS can ask for: `TaskService`, `SubtaskPlanService` and `TaskLifecycleService` | `core`, `storage`, `agents` |
 | `src/index.ts` | Everything that other code may import | all |
 
 `tests/unit/module-boundaries.test.ts` checks what the folders directly in `src/` import from
@@ -58,8 +58,8 @@ field that is `undefined`: leave it out instead.
 | Model | What it is | Who makes it | Who may change it |
 | --- | --- | --- | --- |
 | `TaskRequest` | What the user asked for | The CLI or the Dashboard | Nobody |
-| `Task` | One request that NEXUS works on | `TaskService`, with `createTask` | Core Engine, `transitionTask` |
-| `Subtask` | One step, for one agent | Planner, `createSubtask` | Core Engine, `transitionSubtask` |
+| `Task` | One request that NEXUS works on | `TaskService`, with `createTask` | `TaskLifecycleService`, with `transitionTask` |
+| `Subtask` | One step, for one agent | Planner, `createSubtask` | `TaskLifecycleService`, with `transitionSubtask` |
 | `SubtaskPlan` | All subtasks of one task | Planner | See `Subtask` |
 | `AgentDefinition` | A specialist and its tools | A file in `global/agents/` | The runtime only reads it |
 | `AgentResult` | How one attempt ended | Whatever runs the agent | Nobody |
@@ -159,8 +159,8 @@ would use instead. `check-agents` in `global/nexus/` asks the user about the sec
 
 ### Adding an agent
 
-An agent needs its file, its capabilities in `agent-capabilities.ts`, and its place in
-`tests/integration/agent-loader.test.ts`. Outside the runtime, it also needs its name in both
+An agent needs its file, its capabilities in `agent-capabilities.ts`, and its place in the tests
+in `tests/integration/`. Outside the runtime, it also needs its name in both
 `check-agents` files, and its name and its use in `global/CLAUDE.md`.
 
 ## Task service
@@ -220,17 +220,69 @@ It checks in this order, and nothing is saved if a check fails:
   saved one: end the task and make a new one with `retryOf`, which `TaskService` cannot set yet.
 - **Any other error of a repository** reaches the caller unchanged. If it comes from `addPlan`,
   the plan may still have been saved. Read `listByTask` before you try again.
-- **Save the plan first, then change the task.** In the other order, `save` refuses the plan,
-  because the task is no longer `planning`.
+- **Save the plan first, then change the task.** `TaskLifecycleService` refuses `queued` without a
+  plan. After any other change, `save` refuses the plan, because the task is no longer `planning`.
 
-`TaskService` makes tasks that are `created`, and nothing moves them to `planning` yet. Until the
-Core Engine does, use `transitionTask` and `replace` of `TaskRepository`.
+`TaskService` makes tasks that are `created`. Move them to `planning` with `TaskLifecycleService`.
+
+## Task lifecycle service
+
+`TaskLifecycleService` changes the status of one saved task or subtask. It does not choose what
+should change next, and it starts no agent.
+
+```ts
+import { TaskLifecycleService } from "./src/index.ts";
+
+const lifecycle = new TaskLifecycleService({ tasks, subtasks, now });
+
+const validating = await lifecycle.changeTask(task, { to: "validating" });
+const planning = await lifecycle.changeTask(validating, { to: "planning" });
+await planService.save(planning.id, plan);
+const queued = await lifecycle.changeTask(planning, { to: "queued" });
+```
+
+Each call takes the task or subtask as you last saw it, and gives back what was saved. First the
+tables under "Changes of status" decide. Then four changes need something else to be true:
+
+| Change | Needs | Otherwise, `LifecycleRuleError` with |
+| --- | --- | --- |
+| A task to `queued` | Its plan is saved | `no_plan` |
+| A task to `succeeded` | It has subtasks, and all of them are `succeeded` | `no_plan` or `subtasks_not_succeeded` |
+| A subtask to `ready` | Every subtask in `dependsOn` is `succeeded` | `dependencies_not_succeeded` |
+| A subtask to `running`, also after a pause | Its task is `running` | `task_not_running`, or `TaskNotFoundError` if there is no task |
+
+- **If a change is refused**, nothing is saved. `InvalidTransitionError` means that the tables do
+  not allow it, and `ZodError` that its details are wrong, such as a `failure` without a code.
+- **An error of a repository** reaches the caller unchanged. The service does not try again.
+- **When a task ends**, its subtasks stay as they are. Those that are `running` can still end with
+  their real result. The others cannot start, except in the case in rule 5 below. So look at the
+  task too before you show a subtask as waiting.
+- **When a subtask fails**, its task does not fail by itself. But what waits for the subtask can
+  never be `ready`, and the task can no longer be `succeeded`. The caller decides when to end it.
+- **An approval is not checked.** Work can leave `waiting_approval` although nobody approved
+  anything. See "Not decided here".
+
+### Rules for the caller
+
+1. **Look at the status that you have before you ask for `running` or `ready`.** Both can also end
+   a pause. To start a task, it must be `queued`. Going on from `waiting_approval` means that the
+   user has approved.
+2. **After a `ConflictError`, read again and decide again.** Something else changed the task or
+   subtask first. Do not only repeat the call.
+3. **Repeat the result of an attempt only for the same attempt:** the subtask is still `running`
+   and `attempts` is the same.
+4. **After any other error of a repository, read first.** The change may have been saved.
+5. **Before you run an agent**, look it up in `AgentRegistry`, change the subtask to `running`, and
+   read the task once more, because it can end or pause while the subtask is saved. If it is no
+   longer `running`, do not run the agent. Change the subtask back to `ready` if the task is only
+   paused, or to `cancelled` if it has ended.
 
 ## Changes of status
 
 `transitionTask` and `transitionSubtask` give a new object, or throw `InvalidTransitionError`
-if the change is not in these tables. They save nothing. `nextTaskStatuses` and
-`nextSubtaskStatuses` list what may follow.
+if the change is not in these tables. They save nothing: use `TaskLifecycleService` for tasks and
+subtasks that are saved. `nextTaskStatuses` and `nextSubtaskStatuses` list what may follow. They do
+not see what `TaskLifecycleService` also needs, or whether the user has approved.
 
 ### Task
 
@@ -260,7 +312,7 @@ if the change is not in these tables. They save nothing. `nextTaskStatuses` and
 
 - **Waiting for other subtasks.** A subtask is `pending` until every subtask in `dependsOn`
   has succeeded, and then `ready`. `transitionSubtask` sees only one subtask and cannot check
-  this, so the Core Engine must.
+  this. `TaskLifecycleService` does.
 - **Pauses.** `waiting_approval` and `blocked` interrupt the work. `resumeStatus` holds the
   interrupted status, and the work can only go back to that one. So approving a plan does not
   let a task skip the queue.
@@ -277,8 +329,9 @@ if the change is not in these tables. They save nothing. `nextTaskStatuses` and
 
 The schemas and the lifecycle check what one value shows by itself: one object, one plan, or
 one change of status. A rule that needs anything else, such as a second task or the result of
-a subtask, is the job of the Core Engine. There is no Core Engine yet, so nothing enforces
-those rules today, except those for a new plan, which `SubtaskPlanService` checks.
+a subtask, is the job of the Core Engine. Of that, there are only the services so far:
+`SubtaskPlanService` checks a new plan, and `TaskLifecycleService` checks a change of status.
+Nothing enforces the other rules today.
 
 ### Checked in M1
 
@@ -296,13 +349,13 @@ those rules today, except those for a new plan, which `SubtaskPlanService` check
 
 | Subject | What M1 accepts | What the Core Engine must check |
 | --- | --- | --- |
-| **Status of a task and its subtasks** | A task that is `succeeded` while a subtask is `running`. A subtask that starts while its task is `queued` or `cancelled` | A subtask starts only while its task is `running`. A task is `succeeded` only when all its subtasks have ended |
+| **Status of a task and its subtasks** | A task that is `succeeded` while a subtask is `running`. A subtask that starts while its task is `queued` or `cancelled` | `TaskLifecycleService` checks this. The task can still end just before the subtask is saved, so read it again before an agent runs |
 | **`retryOf`** | The ID of a task that does not exist or has not ended | When it makes the new task: the old one exists and has ended. Circles are then impossible, because `retryOf` never changes |
-| **Dependencies that are ready** | A subtask that is `ready` or `running` while a subtask in its `dependsOn` is `pending` or `failed`, also inside one plan | Before `ready`: every subtask in `dependsOn` is `succeeded`. That status is final, so once is enough |
+| **Dependencies that are ready** | A subtask that is `ready` or `running` while a subtask in its `dependsOn` is `pending` or `failed`, also inside one plan | Nothing more: `TaskLifecycleService` checks this before `ready`. `succeeded` is final, so once is enough |
 | **A new plan** | A plan for an unknown task, with unknown agents, or with subtasks that already ran | Nothing more when it is saved: `SubtaskPlanService` checks all of this. A later version can have other agents, so look up the agent again before a subtask starts |
 | **Results** | A result with another agent or task than its subtask, or for an attempt that never started | `taskId`, `agentId` and `attempt` are those of the subtask, and it is `running` |
 | **Approvals** | Work that leaves `waiting_approval` without an answer | The approval is recorded and is for this question |
-| **History** | An object that somebody wrote as `succeeded` by hand | Statuses change only through the lifecycle functions |
+| **History** | An object that somebody wrote as `succeeded` by hand | Statuses of saved tasks and subtasks change only through `TaskLifecycleService`. The repositories do not check this |
 
 - `SubtaskPlanSchema` has all subtasks of a task, so it could check whether dependencies are
   ready. It leaves that out, so that one place decides when a subtask may start. The schema
@@ -314,10 +367,7 @@ those rules today, except those for a new plan, which `SubtaskPlanService` check
 
 The Core Engine has to settle these when it is built:
 
-- What happens to the subtasks when a task ends.
-- What happens when a subtask fails: to the subtasks that wait for it, and to the task. This
-  includes whether a task can still be `succeeded`.
-- How often to try again.
+- How often to try a subtask again, and when to end a task because a subtask failed.
 - How an approval is asked for and recorded. A status only says that the work waits. It is not
   proof that somebody approved. Each question needs its own ID, so that a late answer to one
   cannot count for the next.
