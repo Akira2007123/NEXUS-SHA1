@@ -9,6 +9,11 @@ export {
   type SubtaskPlanServiceDependencies,
 } from "./application/tasks/subtask-plan-service.ts";
 export {
+  TaskLifecycleService,
+  type TaskLifecycleServiceDependencies,
+} from "./application/tasks/task-lifecycle-service.ts";
+export {
+  LifecycleRuleError,
   TaskNotFoundError,
   TaskNotPlanningError,
 } from "./application/tasks/task-service-errors.ts";
