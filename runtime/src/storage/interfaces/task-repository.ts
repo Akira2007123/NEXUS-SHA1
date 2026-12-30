@@ -1,11 +1,15 @@
 // What the Core Engine needs from any storage: memory, files or a database. Nothing
-// implements this yet. An implementation checks what it reads with the schemas of the models.
+// implements this yet. An implementation checks what it reads with the schemas of the models. If
+// stored data is wrong, it throws an error of its own and not a ZodError, which means wrong input.
 import type { SubtaskId, TaskId } from "../../core/primitives.ts";
 import type { SubtaskPlan } from "../../core/tasks/subtask-plan.ts";
 import type { Subtask } from "../../core/tasks/subtask.ts";
 import type { Task } from "../../core/tasks/task.ts";
 
-/** What `replace` throws when something else changed the stored task or subtask first. */
+/**
+ * What `replace` throws when something else changed the stored task or subtask first, and
+ * `addPlan` when the task already has a plan.
+ */
 export class ConflictError extends Error {
   override readonly name = "ConflictError";
   readonly entityId: string;
@@ -29,7 +33,11 @@ export interface TaskRepository {
 }
 
 export interface SubtaskRepository {
-  /** Saves all new subtasks of a task, or none of them. */
+  /**
+   * Saves all new subtasks of a task, or none of them. Throws ConflictError with the ID of the
+   * task if it already has subtasks, also when two calls come at the same time. Fails if the ID
+   * of a subtask is already used.
+   */
   addPlan(plan: SubtaskPlan): Promise<void>;
   find(id: SubtaskId): Promise<Subtask | undefined>;
   /** Gives an empty list for a task that has no plan yet. */

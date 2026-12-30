@@ -3,7 +3,8 @@
 The foundation of the Core Engine that the CLI and the Dashboard will share. It defines what a
 task is, checks data against that, and decides which changes of status are allowed (Phase 2,
 M1). It also loads the agents of `global/agents/` and finds the right one for a kind of work
-(M2), and creates tasks and finds them again (M3.1).
+(M2), creates tasks and finds them again (M3.1), and checks and saves the plan of a task
+(M3.2).
 
 It does not run agents, call a model or have an interface yet, and it has no storage of its
 own. The installers do not copy this folder, and nothing in `global/`, `install/` or
@@ -21,8 +22,8 @@ npm test
 npm run typecheck
 ```
 
-The tests read only this repository. The tests in `tests/integration/` also write to a new
-folder in the temporary folder of the system, and remove it at the end. No test uses your home
+The tests read only this repository. `tests/integration/agent-loader.test.ts` also writes to a
+new folder in the temporary folder of the system, and removes it at the end. No test uses your home
 folder, the network or the clock.
 
 For every pull request to `main`, `.github/workflows/runtime.yml` runs the same three commands
@@ -39,7 +40,7 @@ on Linux, macOS and Windows with the Node.js versions above. If you change `engi
 | `src/agents/` | The contract of an agent definition, and the registry of the agents | `core` |
 | `src/results/` | The contract of an agent's result | `core` |
 | `src/storage/interfaces/` | What the engine needs from any storage. No implementation yet | `core` |
-| `src/application/` | What the CLI and the Dashboard can ask for. Only `TaskService` so far | `core`, `storage` |
+| `src/application/` | What other parts of NEXUS can ask for: `TaskService` and `SubtaskPlanService` | `core`, `storage`, `agents` |
 | `src/index.ts` | Everything that other code may import | all |
 
 `tests/unit/module-boundaries.test.ts` checks what the folders directly in `src/` import from
@@ -187,6 +188,44 @@ await service.get(task.id);                 // the task as it is now
 
 The same request can be given twice, and then there are two tasks for it.
 
+## Subtask plan service
+
+`SubtaskPlanService` checks a new plan for a task and saves it. It does not make a plan, change
+the task or start anything. A saved plan is not an approval.
+
+```ts
+import { loadAgentRegistry, SubtaskPlanService } from "./src/index.ts";
+
+const planService = new SubtaskPlanService({
+  tasks,    // a TaskRepository
+  subtasks, // a SubtaskRepository. The runtime has neither yet
+  agents: await loadAgentRegistry(),
+});
+
+await planService.save(task.id, plan); // a SubtaskPlan. Gives back what was saved
+```
+
+It checks in this order, and nothing is saved if a check fails:
+
+| What | Otherwise |
+| --- | --- |
+| The task exists | `TaskNotFoundError` |
+| The task is `planning` | `TaskNotPlanningError` with the status |
+| The plan fits `SubtaskPlanSchema` and is for this task, all its subtasks are `pending`, and `AgentRegistry` has all its agents | `ZodError` with the problems and their places |
+
+- **A wrong status is refused, not repaired.** Setting it to `pending` could hide work that
+  already ran.
+- **A task gets one plan.** The repository refuses a second one with a `ConflictError`, because
+  only it can do so when two calls come at the same time. No other plan can take the place of a
+  saved one: end the task and make a new one with `retryOf`, which `TaskService` cannot set yet.
+- **Any other error of a repository** reaches the caller unchanged. If it comes from `addPlan`,
+  the plan may still have been saved. Read `listByTask` before you try again.
+- **Save the plan first, then change the task.** In the other order, `save` refuses the plan,
+  because the task is no longer `planning`.
+
+`TaskService` makes tasks that are `created`, and nothing moves them to `planning` yet. Until the
+Core Engine does, use `transitionTask` and `replace` of `TaskRepository`.
+
 ## Changes of status
 
 `transitionTask` and `transitionSubtask` give a new object, or throw `InvalidTransitionError`
@@ -239,7 +278,7 @@ if the change is not in these tables. They save nothing. `nextTaskStatuses` and
 The schemas and the lifecycle check what one value shows by itself: one object, one plan, or
 one change of status. A rule that needs anything else, such as a second task or the result of
 a subtask, is the job of the Core Engine. There is no Core Engine yet, so nothing enforces
-those rules today.
+those rules today, except those for a new plan, which `SubtaskPlanService` checks.
 
 ### Checked in M1
 
@@ -260,7 +299,7 @@ those rules today.
 | **Status of a task and its subtasks** | A task that is `succeeded` while a subtask is `running`. A subtask that starts while its task is `queued` or `cancelled` | A subtask starts only while its task is `running`. A task is `succeeded` only when all its subtasks have ended |
 | **`retryOf`** | The ID of a task that does not exist or has not ended | When it makes the new task: the old one exists and has ended. Circles are then impossible, because `retryOf` never changes |
 | **Dependencies that are ready** | A subtask that is `ready` or `running` while a subtask in its `dependsOn` is `pending` or `failed`, also inside one plan | Before `ready`: every subtask in `dependsOn` is `succeeded`. That status is final, so once is enough |
-| **A new plan** | A plan for an unknown task, with unknown agents, or with subtasks that already ran | The task exists, `AgentRegistry` finds the agents, and every subtask is `pending` |
+| **A new plan** | A plan for an unknown task, with unknown agents, or with subtasks that already ran | Nothing more when it is saved: `SubtaskPlanService` checks all of this. A later version can have other agents, so look up the agent again before a subtask starts |
 | **Results** | A result with another agent or task than its subtask, or for an attempt that never started | `taskId`, `agentId` and `attempt` are those of the subtask, and it is `running` |
 | **Approvals** | Work that leaves `waiting_approval` without an answer | The approval is recorded and is for this question |
 | **History** | An object that somebody wrote as `succeeded` by hand | Statuses change only through the lifecycle functions |
