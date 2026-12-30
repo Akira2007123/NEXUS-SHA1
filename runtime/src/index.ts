@@ -4,7 +4,14 @@ export { AgentDefinitionSchema, type AgentDefinition } from "./agents/agent-defi
 export { loadAgentRegistry } from "./agents/agent-loader.ts";
 export { AgentFileError } from "./agents/agent-parser.ts";
 export { AgentRegistry, AgentRegistryError } from "./agents/agent-registry.ts";
-export { TaskNotFoundError } from "./application/tasks/task-service-errors.ts";
+export {
+  SubtaskPlanService,
+  type SubtaskPlanServiceDependencies,
+} from "./application/tasks/subtask-plan-service.ts";
+export {
+  TaskNotFoundError,
+  TaskNotPlanningError,
+} from "./application/tasks/task-service-errors.ts";
 export { TaskService, type TaskServiceDependencies } from "./application/tasks/task-service.ts";
 export {
   nextSubtaskStatuses,
