@@ -5,6 +5,11 @@ export { loadAgentRegistry } from "./agents/agent-loader.ts";
 export { AgentFileError } from "./agents/agent-parser.ts";
 export { AgentRegistry, AgentRegistryError } from "./agents/agent-registry.ts";
 export {
+  EventAppendError,
+  recordEvents,
+  type EventLogDependencies,
+} from "./application/events/record-events.ts";
+export {
   SubtaskPlanService,
   type SubtaskPlanServiceDependencies,
 } from "./application/tasks/subtask-plan-service.ts";
@@ -18,6 +23,7 @@ export {
   TaskNotPlanningError,
 } from "./application/tasks/task-service-errors.ts";
 export { TaskService, type TaskServiceDependencies } from "./application/tasks/task-service.ts";
+export { TaskEventSchema, type TaskEvent } from "./core/events/task-event.ts";
 export {
   nextSubtaskStatuses,
   transitionSubtask,
@@ -31,11 +37,13 @@ export {
 export { InvalidTransitionError } from "./core/lifecycle/transition.ts";
 export {
   AgentIdSchema,
+  EventIdSchema,
   SubtaskIdSchema,
   TaskIdSchema,
   TaskRequestIdSchema,
   TimestampSchema,
   type AgentId,
+  type EventId,
   type SubtaskId,
   type TaskId,
   type TaskRequestId,
@@ -72,6 +80,7 @@ export {
   type TaskStatus,
 } from "./core/tasks/task.ts";
 export { AgentResultSchema, type AgentResult } from "./results/agent-result.ts";
+export type { EventRepository } from "./storage/interfaces/event-repository.ts";
 export {
   ConflictError,
   type SubtaskRepository,

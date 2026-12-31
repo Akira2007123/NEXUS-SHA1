@@ -18,6 +18,9 @@ export type TaskId = z.infer<typeof TaskIdSchema>;
 export const SubtaskIdSchema = z.string().regex(idPattern("subtask")).brand<"SubtaskId">();
 export type SubtaskId = z.infer<typeof SubtaskIdSchema>;
 
+export const EventIdSchema = z.string().regex(idPattern("event")).brand<"EventId">();
+export type EventId = z.infer<typeof EventIdSchema>;
+
 /** The `name` of an agent in `global/agents/`, such as `code-reviewer`. */
 export const AgentIdSchema = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).brand<"AgentId">();
 export type AgentId = z.infer<typeof AgentIdSchema>;

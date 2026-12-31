@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   AgentIdSchema,
+  EventIdSchema,
   SubtaskIdSchema,
   TaskIdSchema,
   TaskRequestIdSchema,
@@ -21,6 +22,14 @@ test("an ID of another kind is refused", () => {
   assertRefused(TaskIdSchema, `subtask_${UUID}`, "");
   assertRefused(SubtaskIdSchema, `task_${UUID}`, "");
   assertRefused(TaskRequestIdSchema, `task_${UUID}`, "");
+});
+
+test("an event has an ID of its own kind", () => {
+  assert.equal(EventIdSchema.parse(`event_${UUID}`), `event_${UUID}`);
+  for (const id of [`task_${UUID}`, UUID, "event_1", `event_${UUID}\n`]) {
+    assertRefused(EventIdSchema, id, "");
+  }
+  assertRefused(TaskIdSchema, `event_${UUID}`, "");
 });
 
 test("an ID that could leave a folder when used as a file name is refused", () => {
