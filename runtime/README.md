@@ -3,8 +3,9 @@
 The foundation of the Core Engine that the CLI and the Dashboard will share. It defines what a
 task is, checks data against that, and decides which changes of status are allowed (Phase 2,
 M1). It also loads the agents of `global/agents/` and finds the right one for a kind of work
-(M2), creates tasks and finds them again (M3.1), checks and saves the plan of a task (M3.2), and
-changes the status of saved tasks and subtasks (M3.3).
+(M2), creates tasks and finds them again (M3.1), checks and saves the plan of a task (M3.2),
+changes the status of saved tasks and subtasks (M3.3), and can record these changes as events
+(M3.4).
 
 It does not run agents, call a model or have an interface yet, and it has no storage of its
 own. The installers do not copy this folder, and nothing in `global/`, `install/` or
@@ -36,11 +37,12 @@ on Linux, macOS and Windows with the Node.js versions above. If you change `engi
 | --- | --- | --- |
 | `src/core/primitives.ts` | IDs, timestamps and text | nothing |
 | `src/core/tasks/` | Requests, tasks, subtasks, plans and execution modes | `primitives.ts` |
+| `src/core/events/` | The contract of an event | `primitives.ts`, `tasks` |
 | `src/core/lifecycle/` | The allowed changes of status | `primitives.ts`, `tasks` |
 | `src/agents/` | The contract of an agent definition, and the registry of the agents | `core` |
 | `src/results/` | The contract of an agent's result | `core` |
 | `src/storage/interfaces/` | What the engine needs from any storage. No implementation yet | `core` |
-| `src/application/` | What other parts of NEXUS can ask for: `TaskService`, `SubtaskPlanService` and `TaskLifecycleService` | `core`, `storage`, `agents` |
+| `src/application/` | What other parts of NEXUS can ask for: `TaskService`, `SubtaskPlanService`, `TaskLifecycleService` and `recordEvents` | `core`, `storage`, `agents` |
 | `src/index.ts` | Everything that other code may import | all |
 
 `tests/unit/module-boundaries.test.ts` checks what the folders directly in `src/` import from
@@ -63,6 +65,7 @@ field that is `undefined`: leave it out instead.
 | `SubtaskPlan` | All subtasks of one task | Planner | See `Subtask` |
 | `AgentDefinition` | A specialist and its tools | A file in `global/agents/` | The runtime only reads it |
 | `AgentResult` | How one attempt ended | Whatever runs the agent | Nobody |
+| `TaskEvent` | One saved change of a task or of its subtasks | `recordEvents` | Nobody |
 
 - **IDs** are a kind and a UUID, such as `task_3f2b8c1e-9d4a-4c6b-8e7f-0a1b2c3d4e5f`. They
   never change and are safe as file names. An agent's ID is the `name` in its file. A result
@@ -265,17 +268,103 @@ tables under "Changes of status" decide. Then four changes need something else t
 ### Rules for the caller
 
 1. **Look at the status that you have before you ask for `running` or `ready`.** Both can also end
-   a pause. To start a task, it must be `queued`. Going on from `waiting_approval` means that the
-   user has approved.
+   a pause. To start a task, it must be `queued`. Go on from `waiting_approval` only if the user
+   has approved. The runtime does not check this, and neither the status nor the log proves it.
 2. **After a `ConflictError`, read again and decide again.** Something else changed the task or
    subtask first. Do not only repeat the call.
 3. **Repeat the result of an attempt only for the same attempt:** the subtask is still `running`
    and `attempts` is the same.
-4. **After any other error of a repository, read first.** The change may have been saved.
+4. **After any other error of a repository, read first.** The change may have been saved. If it was,
+   it has no event, and no error says so. After an `EventAppendError`, the change is saved: do not
+   repeat it. After `create`, the ID of the new task is in `error.event.taskId`.
 5. **Before you run an agent**, look it up in `AgentRegistry`, change the subtask to `running`, and
    read the task once more, because it can end or pause while the subtask is saved. If it is no
    longer `running`, do not run the agent. Change the subtask back to `ready` if the task is only
-   paused, or to `cancelled` if it has ended.
+   paused, or to `cancelled` if it has ended. If the change to `running` gives an
+   `EventAppendError`, the storage says `running` although no agent works. Repair the log as
+   described under "Event log", and then go on. If that is not possible, do not run the agent, and
+   change the subtask back to `ready`.
+
+## Event log
+
+`recordEvents` takes the repositories and gives two that do the same, but also add one event after
+each change that they save. The services use these and know nothing about events. There is no
+storage of events yet, only what one must do: `EventRepository`.
+
+```ts
+import { EventIdSchema, recordEvents } from "./src/index.ts";
+
+const recorded = recordEvents({
+  tasks,    // a TaskRepository
+  subtasks, // a SubtaskRepository
+  events,   // an EventRepository. The runtime has none of the three yet
+  newEventId: () => EventIdSchema.parse(`event_${crypto.randomUUID()}`),
+  now,
+});
+
+const taskService = new TaskService({ repository: recorded.tasks, newTaskId, now });
+const planService = new SubtaskPlanService({ ...recorded, agents });
+const lifecycle = new TaskLifecycleService({ ...recorded, now });
+
+await events.listByTask(task.id); // the events of one task
+```
+
+**Do this once for the whole program, and give every service the new repositories.** The types
+cannot see a mistake here. A service with an original repository writes no events, and repositories
+that go through `recordEvents` twice write two events for each change.
+
+| Event | When | What it says, besides its own ID, the task and the time |
+| --- | --- | --- |
+| `task.created` | A task is saved | The ID of the request |
+| `task.status_changed` | The status of a task changes | From and to |
+| `subtask.plan_saved` | A plan is saved | The IDs of the subtasks |
+| `subtask.status_changed` | The status of a subtask changes | The subtask, from and to, and `attempts` after the change |
+
+- **No text.** An event has only IDs, times, numbers and fixed words. The objective, the
+  instructions, a `failure` and a `cancellation` can hold a secret. They stay in the task or
+  subtask, so look there for why it failed or was cancelled. No other change has a saved reason.
+- **An event never changes.** `EventRepository` can only add one and list those of a task. If an
+  event needs another form, that form gets another `version`.
+- **The time** is the one in the task or subtask. A plan has none, so it gets the time just before
+  it is saved. Do not sort by time: the order is the place in `listByTask`.
+- **A `replace` that does not change the status** is refused with a `ZodError`, and nothing is
+  saved. There is no event for it.
+
+### What the log does not promise
+
+The change is saved first and its event second. They are not saved in one step, because the
+repositories cannot do that.
+
+| What happens | Change | Event | What the caller gets |
+| --- | --- | --- | --- |
+| The ID or the time of the event is wrong | Not saved | None | `ZodError` |
+| The change is refused | Not saved | None | The error of the repository |
+| The event cannot be saved | Saved | **Missing** | `EventAppendError` |
+| The event is saved, but the answer is lost | Saved | Saved | `EventAppendError` |
+| The change is saved, but the answer is lost | Saved | **Missing** | The error of the repository. It does not say that the event is missing |
+| The program stops between the two | Saved | **Missing** | Nothing |
+
+- **Events can be missing.** But each event is about a change that was saved, and no change has two
+  events. The task and the subtasks are always right, so never decide from the log what their status
+  is. Comparing the two does not find everything: if a pause and its end are both missing, the log
+  looks complete.
+- **The order can be wrong when calls overlap.** If one call ends before the next one starts, their
+  events are in the right order. An event that is added later as a repair is at the end.
+- **The log is not an approval.** It shows that work left `waiting_approval`, and this looks the
+  same if nobody approved. Never use it to decide whether something is allowed.
+
+### After an `EventAppendError`
+
+The change is saved, so do not repeat it. To repair the log, read `listByTask` and append
+`error.event` if no event there is equal to it. If it is refused because another event already has
+its ID, the event stays missing. Nothing tries again by itself.
+
+`error.cause` is the error of the event storage. It can hold a secret, such as the address of a
+database with its password, and `console.error` also prints the cause. The message of the
+`EventAppendError` itself has only IDs.
+
+The first real storage must save a change and its event in one step, so that no event can be
+missing. The services can stay as they are for that.
 
 ## Changes of status
 
